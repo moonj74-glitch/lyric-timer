@@ -17,7 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "local-tape-transcriber"))
 import transcriber as t  # approved-path rules, audio reading, model location
 
-from .align import align, to_lrc
+from .align import align, lrc_stamp, to_lrc
 
 APP = Path(__file__).resolve().parents[1]
 
@@ -39,6 +39,7 @@ def main(argv=None) -> int:
     p.add_argument("--output", required=True, help="new .lrc path; must not exist")
     p.add_argument("--threads", type=int, default=2, choices=[1, 2, 3, 4])
     p.add_argument("--run", action="store_true")
+    p.add_argument("--json", action="store_true", help="emit one machine-readable JSON object (with the timed lines after --run)")
     a = p.parse_args(argv)
 
     audio = t.approved(a.audio, exists=True)
@@ -59,7 +60,14 @@ def main(argv=None) -> int:
     segments = transcribe(audio, a.threads)
     pairs = align(lines, segments)
     t.exclusive(output, to_lrc(pairs))
-    print(f"Wrote {output} ({len(pairs)} timed lines, approximate). api_calls=0, local only.")
+    if a.json:
+        print(json.dumps({"mode": "run", "output": str(output), "timed_lines": len(pairs),
+                          "lines": [{"start": round(s, 3), "stamp": lrc_stamp(s), "text": ln}
+                                    for s, ln in pairs],
+                          "api_calls": 0, "local_only": True,
+                          "note": "Timings are approximate; review against the audio before use."}))
+    else:
+        print(f"Wrote {output} ({len(pairs)} timed lines, approximate). api_calls=0, local only.")
     return 0
 
 
