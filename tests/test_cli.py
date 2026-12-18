@@ -26,8 +26,8 @@ def test_run_json_lists_timed_lines(inputs, capsys, monkeypatch, tmp_path):
     audio, lyrics, out = inputs
     monkeypatch.setattr(cli.t, "MODEL", tmp_path)  # any existing dir passes the model check
     monkeypatch.setattr(cli, "transcribe",
-                        lambda a, t: [{"start": 0.0, "end": 2.0, "text": "line one"},
-                                      {"start": 2.0, "end": 4.0, "text": "line two"}])
+                        lambda a, t, word_timestamps=False: [{"start": 0.0, "end": 2.0, "text": "line one"},
+                                                            {"start": 2.0, "end": 4.0, "text": "line two"}])
     rc = cli.main(["--audio", str(audio), "--lyrics", str(lyrics), "--output", str(out),
                    "--run", "--json"])
     assert rc == 0

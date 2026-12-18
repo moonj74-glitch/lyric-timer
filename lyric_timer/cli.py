@@ -17,19 +17,27 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "local-tape-transcriber"))
 import transcriber as t  # approved-path rules, audio reading, model location
 
-from .align import align, lrc_stamp, to_lrc
+from .align import align_verbose, lrc_stamp, to_lrc
 
 APP = Path(__file__).resolve().parents[1]
 
 
-def transcribe(audio: Path, threads: int) -> list[dict]:
+def transcribe(audio: Path, threads: int, word_timestamps: bool = False) -> list[dict]:
     from faster_whisper import WhisperModel
     model = WhisperModel(str(t.MODEL), device="cpu", compute_type="int8",
                          cpu_threads=threads, num_workers=1, local_files_only=True)
     signal = t.read_audio(audio, 0, t.probe(audio))
     parts, _ = model.transcribe(signal, language="en", beam_size=5,
-                                vad_filter=False, condition_on_previous_text=False)
-    return [{"start": float(s.start), "end": float(s.end), "text": s.text} for s in parts]
+                                vad_filter=False, condition_on_previous_text=False,
+                                word_timestamps=word_timestamps)
+    segs = []
+    for s in parts:
+        seg = {"start": float(s.start), "end": float(s.end), "text": s.text}
+        if word_timestamps and getattr(s, "words", None):
+            seg["words"] = [{"start": float(w.start), "end": float(w.end), "word": w.word}
+                            for w in s.words]
+        segs.append(seg)
+    return segs
 
 
 def main(argv=None) -> int:
@@ -40,6 +48,9 @@ def main(argv=None) -> int:
     p.add_argument("--threads", type=int, default=2, choices=[1, 2, 3, 4])
     p.add_argument("--run", action="store_true")
     p.add_argument("--json", action="store_true", help="emit one machine-readable JSON object (with the timed lines after --run)")
+    p.add_argument("--stem", help="transcribe this vocal-stem file instead of the full mix")
+    p.add_argument("--words", action="store_true", help="use Whisper word-level timestamps for finer line starts (slower)")
+    p.add_argument("--window", type=int, default=8, help="matching window: segments ahead of the cursor (default 8)")
     a = p.parse_args(argv)
 
     audio = t.approved(a.audio, exists=True)
@@ -57,17 +68,26 @@ def main(argv=None) -> int:
         return 0
     if not t.MODEL.is_dir():
         t.fail("Local speech model is missing (expected under local-tape-transcriber/models).")
-    segments = transcribe(audio, a.threads)
-    pairs = align(lines, segments)
+    source = t.approved(a.stem, exists=True) if a.stem else audio
+    segments = transcribe(source, a.threads, word_timestamps=a.words)
+    pairs, report = align_verbose(lines, segments, window=a.window)
     t.exclusive(output, to_lrc(pairs))
+    doubtful = [r for r in report if r["flagged"]]
     if a.json:
         print(json.dumps({"mode": "run", "output": str(output), "timed_lines": len(pairs),
-                          "lines": [{"start": round(s, 3), "stamp": lrc_stamp(s), "text": ln}
-                                    for s, ln in pairs],
+                          "source": str(source), "word_timestamps": a.words,
+                          "lines": [{"start": r["start"], "stamp": lrc_stamp(r["start"]),
+                                     "text": r["line"], "score": r["score"],
+                                     "doubtful": r["flagged"]} for r in report],
+                          "doubtful_lines": [r["line"] for r in doubtful],
                           "api_calls": 0, "local_only": True,
-                          "note": "Timings are approximate; review against the audio before use."}))
+                          "note": "Timings are approximate; doubtful lines are named, not silently fixed. Review against the audio before use."}))
     else:
         print(f"Wrote {output} ({len(pairs)} timed lines, approximate). api_calls=0, local only.")
+        if doubtful:
+            print(f"Doubtful lines ({len(doubtful)}) — listen and fix by hand:")
+            for r in doubtful:
+                print(f"  [{lrc_stamp(r['start'])}] (score {r['score']}) {r['line']}")
     return 0
 
 

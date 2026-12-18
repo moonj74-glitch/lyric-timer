@@ -46,3 +46,39 @@ class AlignTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class V2Tests:
+    pass
+
+def test_windowed_matching_and_confidence():
+    from lyric_timer.align import align_verbose
+    segs = [{"start": 0.0, "end": 2.0, "text": "alpha beta"},
+            {"start": 2.0, "end": 4.0, "text": "gamma delta"},
+            {"start": 4.0, "end": 6.0, "text": "epsilon zeta"}]
+    lines = ["alpha beta", "totally unrelated words here", "epsilon zeta"]
+    pairs, report = align_verbose(lines, segs, window=2)
+    assert len(pairs) == 3 and all(pairs[i][0] <= pairs[i+1][0] for i in range(2))
+    assert report[1]["flagged"] is True and report[1]["score"] == 0.0  # named doubtful, not hidden
+    assert report[0]["flagged"] is False and report[2]["flagged"] is False
+
+
+def test_window_limits_scan():
+    from lyric_timer.align import align_verbose
+    # 20 segments; the matching line is beyond the window from cursor 0 -> flagged
+    segs = [{"start": float(i*2), "end": float(i*2+2), "text": f"filler {i}"} for i in range(20)]
+    segs.append({"start": 40.0, "end": 42.0, "text": "the real line words"})
+    pairs, report = align_verbose(["the real line words"], segs, window=3)
+    assert report[0]["flagged"] is True  # outside the window: no match found
+    pairs2, report2 = align_verbose(["the real line words"], segs, window=25)
+    assert report2[0]["flagged"] is False and report2[0]["segment"] == 20
+
+
+def test_word_level_start():
+    from lyric_timer.align import align_verbose
+    segs = [{"start": 0.0, "end": 4.0, "text": "hello world today",
+             "words": [{"start": 0.0, "end": 0.5, "word": "hello"},
+                       {"start": 1.2, "end": 1.8, "word": "world"},
+                       {"start": 2.5, "end": 3.0, "word": "today"}]}]
+    pairs, report = align_verbose(["world"], segs)
+    assert pairs[0][0] == 1.2  # word-level start, not segment midpoint
