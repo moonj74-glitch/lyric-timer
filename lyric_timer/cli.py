@@ -1,15 +1,16 @@
-"""lyric-timer: turn a song's audio + plain lyrics into an approximate timed .lrc.
+"""lyric-timer: local audio + plain lyrics to reviewed, approximate timed .lrc.
 
+Author: Vibe Computer Code
 Fully local: reuses the Faster Whisper model already installed for
 local-tape-transcriber. Preview is the default (writes nothing); --run writes
-the .lrc next to a NEW output path you choose. Never touches OneDrive, never
-calls any API.
+a new .lrc and a complete confidence sidecar. Never calls any API.
 
     py -m lyric_timer --audio 'C:\\...\\Song.wav' --lyrics 'C:\\...\\Song.txt' --output 'C:\\...\\Song.lrc' [--run]
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -17,9 +18,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "local-tape-transcriber"))
 import transcriber as t  # approved-path rules, audio reading, model location
 
-from .align import align_verbose, lrc_stamp, to_lrc
+from .align import align_ordered, lrc_stamp, to_lrc
 
 APP = Path(__file__).resolve().parents[1]
+CONFIDENCE_SCHEMA = "lyric-timer/confidence-v1"
+FLAG_BELOW = 0.34
 
 
 def transcribe(audio: Path, threads: int, word_timestamps: bool = False) -> list[dict]:
@@ -40,6 +43,54 @@ def transcribe(audio: Path, threads: int, word_timestamps: bool = False) -> list
     return segs
 
 
+def confidence_path(output: Path) -> Path:
+    return Path(str(output) + ".confidence.json")
+
+
+def _json_line(row: dict) -> dict:
+    return {"line_index": row["line_index"], "status": row["status"],
+            "start": row["start"], "stamp": row["stamp"], "text": row["text"],
+            "score": row["score"], "doubtful": row["flagged"],
+            "reasons": row["reasons"], "timing_basis": row["timing_basis"]}
+
+
+def _write_outputs(output: Path, sidecar: Path, pairs, rows, *, source: Path,
+                   words_requested: bool, window: int, warnings: list):
+    lrc_text = to_lrc(pairs)
+    matched = [r for r in rows if r["status"] == "matched"]
+    unmatched = [r for r in rows if r["status"] == "unmatched"]
+    skipped = [r for r in rows if r["status"] == "skipped"]
+    doubtful = [r for r in rows if r["flagged"]]
+    sidecar_data = {
+        "schema": CONFIDENCE_SCHEMA,
+        "lrc": str(output),
+        "lrc_sha256": hashlib.sha256(lrc_text.encode("utf-8")).hexdigest(),
+        "source": str(source),
+        "word_timestamps_requested": words_requested,
+        "window": window,
+        "flag_below": FLAG_BELOW,
+        "transcript_warnings": warnings,
+        "summary": {"input_lines": len(rows), "timed_lines": len(matched),
+                    "unmatched_lines": len(unmatched), "skipped_lines": len(skipped),
+                    "doubtful_lines": len(doubtful),
+                    "unmatched_line_indices": [r["line_index"] for r in unmatched],
+                    "doubtful_line_indices": [r["line_index"] for r in doubtful]},
+        "lines": rows,
+    }
+    # Both paths were preflighted before transcription. Each publication is
+    # exclusive. If the second fails, preserve the first for manual recovery;
+    # never delete or overwrite it to make the pair look atomic.
+    t.exclusive(output, lrc_text)
+    try:
+        t.exclusive(sidecar, json.dumps(sidecar_data, ensure_ascii=False, indent=2,
+                                       allow_nan=False) + "\n")
+    except Exception as exc:
+        raise RuntimeError(
+            f"Confidence sidecar failed at {sidecar}; the new LRC remains at {output} "
+            f"for manual recovery. Nothing was overwritten. Original error: {exc}") from exc
+    return sidecar_data
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="lyric-timer", description=__doc__)
     p.add_argument("--audio", required=True)
@@ -47,47 +98,71 @@ def main(argv=None) -> int:
     p.add_argument("--output", required=True, help="new .lrc path; must not exist")
     p.add_argument("--threads", type=int, default=2, choices=[1, 2, 3, 4])
     p.add_argument("--run", action="store_true")
-    p.add_argument("--json", action="store_true", help="emit one machine-readable JSON object (with the timed lines after --run)")
+    p.add_argument("--json", action="store_true", help="emit one machine-readable JSON object")
     p.add_argument("--stem", help="transcribe this vocal-stem file instead of the full mix")
-    p.add_argument("--words", action="store_true", help="use Whisper word-level timestamps for finer line starts (slower)")
-    p.add_argument("--window", type=int, default=8, help="matching window: segments ahead of the cursor (default 8)")
+    p.add_argument("--words", action="store_true", help="request Whisper word-level timestamps (slower)")
+    p.add_argument("--window", type=int, default=8,
+                   help="matching window in transcript segments (default 8; minimum 1)")
     a = p.parse_args(argv)
+    if a.window < 1:
+        t.fail("--window must be at least 1 transcript segment")
 
     audio = t.approved(a.audio, exists=True)
     lyrics = t.approved(a.lyrics, exists=True)
     output = t.approved(a.output, exists=False)
+    sidecar = t.approved(str(confidence_path(output)), exists=False)
     if output.suffix.lower() != ".lrc":
         t.fail("Output must be a .lrc file")
 
     lines = lyrics.read_text(encoding="utf-8-sig").splitlines()
     if not a.run:
         print(json.dumps({"mode": "preview", "audio": str(audio), "output": str(output),
+                          "confidence_sidecar": str(sidecar),
                           "lyric_lines": len([l for l in lines if l.strip()]),
-                          "note": "No model run in preview; add --run to transcribe and write the .lrc.",
+                          "note": "No model run in preview; neither output file is written. Add --run to transcribe locally.",
                           "api_calls": 0}, indent=2))
         return 0
     if not t.MODEL.is_dir():
         t.fail("Local speech model is missing (expected under local-tape-transcriber/models).")
     source = t.approved(a.stem, exists=True) if a.stem else audio
     segments = transcribe(source, a.threads, word_timestamps=a.words)
-    pairs, report = align_verbose(lines, segments, window=a.window)
-    t.exclusive(output, to_lrc(pairs))
+    warnings = []
+    pairs, report = align_ordered(lines, segments, window=a.window,
+                                  flag_below=FLAG_BELOW, warnings=warnings)
+    _write_outputs(output, sidecar, pairs, report, source=source,
+                                  words_requested=a.words, window=a.window,
+                                  warnings=warnings)
     doubtful = [r for r in report if r["flagged"]]
+    unmatched = [r for r in report if r["status"] == "unmatched"]
+    skipped = [r for r in report if r["status"] == "skipped"]
     if a.json:
-        print(json.dumps({"mode": "run", "output": str(output), "timed_lines": len(pairs),
+        print(json.dumps({"mode": "run", "output": str(output),
+                          "confidence_sidecar": str(sidecar),
+                          "timed_lines": len(pairs), "unmatched_lines": len(unmatched),
+                          "skipped_lines": len(skipped),
+                          "unmatched_line_indices": [r["line_index"] for r in unmatched],
                           "source": str(source), "word_timestamps": a.words,
-                          "lines": [{"start": r["start"], "stamp": lrc_stamp(r["start"]),
-                                     "text": r["line"], "score": r["score"],
-                                     "doubtful": r["flagged"]} for r in report],
-                          "doubtful_lines": [r["line"] for r in doubtful],
+                          "word_timed_lines": len([r for r in report if r["timing_basis"] == "word"]),
+                          "lines": [_json_line(r) for r in report],
+                          "doubtful_lines": [r["text"] for r in doubtful],
+                          "doubtful_line_indices": [r["line_index"] for r in doubtful],
+                          "transcript_warnings": warnings,
                           "api_calls": 0, "local_only": True,
-                          "note": "Timings are approximate; doubtful lines are named, not silently fixed. Review against the audio before use."}))
+                          "note": "Only matched lines received LRC timestamps. Unmatched lines have null stamps and remain in the complete confidence sidecar. Review all flagged lines against the audio."},
+                         ensure_ascii=True, allow_nan=False))
     else:
-        print(f"Wrote {output} ({len(pairs)} timed lines, approximate). api_calls=0, local only.")
+        print(f"Wrote {output} ({len(pairs)} timed, {len(unmatched)} unmatched, "
+              f"{len(skipped)} skipped). api_calls=0, local only.")
+        print(f"Confidence sidecar: {sidecar}")
         if doubtful:
-            print(f"Doubtful lines ({len(doubtful)}) — listen and fix by hand:")
+            print(f"Review lines ({len(doubtful)}) — listen and fix by hand:")
             for r in doubtful:
-                print(f"  [{lrc_stamp(r['start'])}] (score {r['score']}) {r['line']}")
+                if r["status"] == "matched":
+                    print(f"  [{r['stamp']}] (score {r['score']}; {', '.join(r['reasons'])}) "
+                          f"line {r['line_index']}: {r['text']}")
+                else:
+                    print(f"  (unmatched: {', '.join(r['reasons'])}) "
+                          f"line {r['line_index']}: {r['text']}")
     return 0
 
 

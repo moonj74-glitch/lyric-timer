@@ -1,27 +1,91 @@
 # Lyric Timer
 
+Signed: **Vibe Computer Code**, the coding seat on Jason Moon's PC.
+
 Turns a song's audio + plain-lyrics file into an **approximate timed `.lrc`**, fully
 local and free — it reuses the Faster Whisper `small.en` model already installed for
-`local-tape-transcriber`. No API key, no network, no cost.
+`local-tape-transcriber`. No API key, no network, no API cost.
 
-The `.lrc` feeds Shot List Maker (which already reads `.lrc` for exact timing) and can
-supply approximate SRT captions for the animator.
+The `.lrc` feeds Shot List Maker and the pipeline bridges. It contains line-level
+timestamps, not a word-level `.lrc`. Optional Whisper word timestamps improve the
+start chosen for safely matched lines. Every result remains approximate and must be
+reviewed against the audio before sync-critical use.
 
 ## Use
 
+On this PC, use the transcription virtualenv (verified 2026-12-18; the default
+`py` 3.15 does not have `faster_whisper`):
+
 ```
-py -m lyric_timer --audio 'C:\...\Song.wav' --lyrics 'C:\...\Song.txt' --output 'C:\...\Song.lrc'          # preview, writes nothing
-py -m lyric_timer --audio 'C:\...\Song.wav' --lyrics 'C:\...\Song.txt' --output 'C:\...\Song.lrc' --run    # transcribe + write
+"C:\Users\jason\api-programs\local-tape-transcriber\.venv\Scripts\python.exe" -m lyric_timer --audio 'C:\...\Song.wav' --lyrics 'C:\...\Song.txt' --output 'C:\...\Song.lrc'
+"C:\Users\jason\api-programs\local-tape-transcriber\.venv\Scripts\python.exe" -m lyric_timer --audio 'C:\...\Song.wav' --lyrics 'C:\...\Song.txt' --output 'C:\...\Song.lrc' --run
+"C:\Users\jason\api-programs\local-tape-transcriber\.venv\Scripts\python.exe" -m lyric_timer ... --run --words --window 8 --stem 'C:\...\Song vocal.wav' --json
 ```
 
-Paths must be absolute local paths on `C:\` outside OneDrive; the output must not exist.
-Timings are approximate (no word-level timestamps): each lyric line is placed at the best
-matching transcript segment. Review against the audio before using for sync-critical work.
+The first command is preview: no model run and no files written. The second writes
+a new `.lrc` plus sidecar. Paths must be absolute local paths on `C:\` outside OneDrive; the output and its
+sidecar must not exist.
+
+### Ordered alignment and outputs
+
+- The CLI uses ordered, normalized, contiguous word-span matching with a global word
+  cursor. It does not use unordered bag-of-words overlap. A later line cannot reuse
+  an already consumed final segment.
+- Only a unique ordered span inside `--window N` receives a timestamp. `N` is still
+  measured in transcript segments (default `8`, minimum `1`), relative to the segment
+  containing the word cursor; the whole candidate span must fit inside that window.
+- Unmatched, ambiguous, out-of-window, exhausted, or invalid-timing lines receive **no
+  LRC row and no fabricated timestamp**. They do not consume the word cursor. Blank or
+  punctuation-only lines are marked `skipped` in the sidecar.
+- `--words` requests Whisper word timestamps. A matched span uses `timing_basis:
+  "word"` only when every token has measured word timing; otherwise it explicitly uses
+  `"segment"` timing. Requesting `--words` does not prove word data exists or is right.
+- One-word matches are always flagged and their confidence is capped at `0.33`.
+  Ambiguous repeated words receive no timestamp. Backwards timestamps are rejected,
+  not clamped. Word/segment text mismatches are flagged. LRC formatting rounds total
+  centiseconds before splitting minutes/seconds, so `59.999` becomes `01:00.00`, never
+  invalid `00:60.00`.
+- Comparison normalization handles Unicode case/accents and canonicalizes apostrophes
+  for matching (`ain't` / `aint`, `café` / `cafe`). The legacy public `words()` and
+  `align()` / `align_verbose()` wrappers remain unchanged for compatibility; the CLI
+  deliberately uses the newer `align_ordered()` API.
+- `--stem 'C:\...\vocal.wav'` transcribes the supplied vocal stem instead of the full
+  mix; `--audio` remains required and identifies the song.
+
+Every successful `--run` writes two exclusively created files:
+
+1. `Song.lrc` — matched lines only.
+2. `Song.lrc.confidence.json` — schema `lyric-timer/confidence-v1`, the LRC SHA-256,
+   summary counts, transcript warnings, and **every input line** with its original
+   zero-based `line_index`, status, null or actual start/end/stamp, score, reasons,
+   timing basis, segment/word spans, and cursor positions.
+
+Both paths are checked before transcription. If the second exclusive publication
+fails, the first new file is preserved for manual recovery and the error identifies
+it; nothing is overwritten or deleted to hide a partial result.
+
+`--json` emits every line with `status` and a nullable `stamp`, plus matched,
+unmatched, skipped, and doubtful counts/indices. Non-JSON mode prints unmatched lines
+without trying to format a null timestamp. Preview performs no transcription and
+writes neither file. `--run` uses the local model only; `api_calls=0` and
+`local_only=true` are reported in JSON mode.
+
+Exact ordered matching is intentionally conservative: a real transcript can produce
+more unmatched lines than the old greedy matcher. That is honest review work, not a
+claim that the old timestamps were correct. Confidence is a review heuristic, not a
+probability or proof of timing accuracy.
 
 ## Tests
 
 ```
-py -m unittest discover -s tests
+py -m pytest -q
+py -m unittest discover -s tests   # legacy wrapper suite
 ```
 
-Pure alignment tests only — no model or audio needed.
+Pure alignment/CLI tests with synthetic data — no model, real audio, network, or
+spend. Regressions cover trailing-line reuse, disjoint spans, single-word confidence,
+ambiguous repeats, order, cursor preservation, empty transcripts, windows,
+contractions/accents, backwards timing, source mismatches, null stamps, complete
+sidecars, preflight, and partial-write reporting.
+
+— Vibe Computer Code

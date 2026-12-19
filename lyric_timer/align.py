@@ -1,12 +1,15 @@
-"""Align plain lyrics to a Whisper segment list and emit an approximate .lrc.
+"""Align plain lyrics to Whisper segments and emit an LRC with explicit uncertainty.
 
+Author: Vibe Computer Code.
 Pure functions only — no model, no audio, no network — so tests need no assets.
-Timings are approximate by design: without word-level timestamps, each lyric line
-gets the start of the segment it best matches, spread inside the segment by word count.
+Legacy segment matching is approximate. align_ordered uses ordered word spans and
+available word timestamps; unmatched lines remain null instead of receiving a guess.
 """
 from __future__ import annotations
 
+import math
 import re
+import unicodedata
 
 _WORD = re.compile(r"[a-z0-9']+")
 
@@ -16,10 +19,11 @@ def words(text: str) -> list[str]:
 
 
 def lrc_stamp(seconds: float) -> str:
-    seconds = max(0.0, seconds)
-    m = int(seconds // 60)
-    s = seconds - m * 60
-    return f"{m:02d}:{s:05.2f}"
+    """Format centiseconds with minute carry; never emit seconds=60."""
+    total_hundredths = int(round(max(0.0, seconds) * 100))
+    minutes, remainder = divmod(total_hundredths, 6000)
+    secs, hundredths = divmod(remainder, 100)
+    return f"{minutes:02d}:{secs:02d}.{hundredths:02d}"
 
 
 def align(lyric_lines: list[str], segments: list[dict]) -> list[tuple[float, str]]:
@@ -88,6 +92,186 @@ def align_verbose(lyric_lines: list[str], segments: list[dict], window: int = 8,
             report[i]["start"] = round(out[i][0], 3)
             report[i]["flagged"] = True  # a clamped timestamp is always doubtful
     return out, report
+
+
+def comparison_words(text: str) -> list[str]:
+    """Unicode-aware comparison tokens; public legacy `words()` is unchanged."""
+    normalized = unicodedata.normalize("NFKD", (text or "").casefold().replace("’", "'"))
+    normalized = "".join(c for c in normalized if not unicodedata.combining(c))
+    normalized = normalized.replace("'", "")
+    return re.findall(r"[^\W_]+", normalized, flags=re.UNICODE)
+
+
+def _time(value):
+    try:
+        result = float(value)
+    except (TypeError, ValueError):
+        return None
+    return result if math.isfinite(result) else None
+
+
+def _flatten_transcript(segments: list[dict], warnings: list):
+    """One ordered token source per segment, preserving duplicates and order."""
+    tokens = []
+    for segment_index, segment in enumerate(segments):
+        segment_start = _time(segment.get("start"))
+        segment_end = _time(segment.get("end"))
+        text_norms = comparison_words(segment.get("text", ""))
+        details = segment.get("words") or []
+        segment_tokens = []
+        detail_norms = []
+        for detail_index, detail in enumerate(details):
+            norms = comparison_words(detail.get("word", ""))
+            start = _time(detail.get("start"))
+            end = _time(detail.get("end"))
+            measured = (len(norms) == 1 and start is not None and end is not None
+                        and end >= start)
+            for norm in norms:
+                detail_norms.append(norm)
+                segment_tokens.append({
+                    "norm": norm, "start": start, "end": end,
+                    "segment_index": segment_index,
+                    "token_index": len(segment_tokens),
+                    "measured_timer": measured,
+                    "token_source": "words",
+                    "source_consistent": True,
+                })
+        if details and not segment_tokens and text_norms:
+            warnings.append({"segment_index": segment_index,
+                             "reason": "word_tokens_unusable_segment_text_fallback"})
+            details = []
+        if details:
+            consistent = detail_norms == text_norms
+            if not consistent:
+                warnings.append({"segment_index": segment_index,
+                                 "reason": "word_segment_text_mismatch"})
+            for token in segment_tokens:
+                token["source_consistent"] = consistent
+        else:
+            segment_tokens = [{
+                "norm": norm, "start": segment_start, "end": segment_end,
+                "segment_index": segment_index, "token_index": i,
+                "measured_timer": False,
+                "token_source": "segment_text",
+                "source_consistent": True,
+            } for i, norm in enumerate(text_norms)]
+        tokens.extend(segment_tokens)
+    return tokens
+
+
+def align_ordered(lyric_lines: list[str], segments: list[dict], window: int = 8,
+                  flag_below: float = 0.34, warnings: list = None):
+    """Align exact ordered word spans with a non-decreasing global word cursor.
+
+    Returns `(matched_pairs, rows)`. Only matched pairs receive LRC timestamps.
+    Rows cover every input line, including unmatched and skipped lines. Ambiguous
+    or unmatched lines never consume transcript words. `window` remains measured
+    in transcript segments, relative to the segment containing the word cursor.
+    """
+    if window < 1:
+        raise ValueError("window must be at least 1 segment")
+    if warnings is None:
+        warnings = []
+    tokens = _flatten_transcript(segments, warnings)
+    pairs = []
+    rows = []
+    word_cursor = 0
+    previous_start = None
+
+    def base_row(line_index, raw, status, cursor_before, reasons,
+                 candidate_count=0):
+        return {"line_index": line_index, "line": raw.strip(), "text": raw.strip(),
+                "status": status, "start": None, "end": None, "stamp": None,
+                "segment_span": None, "word_span": None, "timing_basis": None,
+                "score": 0.0, "flagged": status == "unmatched",
+                "reasons": reasons, "cursor_before": cursor_before,
+                "cursor_after": word_cursor, "candidate_count": candidate_count}
+
+    for line_index, raw in enumerate(lyric_lines):
+        cursor_before = word_cursor
+        lyric_norms = comparison_words(raw)
+        if not lyric_norms:
+            reason = "blank_line" if not raw.strip() else "no_comparison_tokens"
+            row = base_row(line_index, raw, "skipped", cursor_before, [reason])
+            row["flagged"] = False
+            rows.append(row)
+            continue
+        if not tokens:
+            rows.append(base_row(line_index, raw, "unmatched", cursor_before,
+                                 ["no_transcript"]))
+            continue
+        if word_cursor >= len(tokens):
+            rows.append(base_row(line_index, raw, "unmatched", cursor_before,
+                                 ["transcript_exhausted"]))
+            continue
+
+        cursor_segment = tokens[word_cursor]["segment_index"]
+        last_segment = min(len(segments) - 1,
+                           cursor_segment + window - 1)
+        candidates = []
+        outside_window = False
+        for j in range(word_cursor, len(tokens)):
+            e = j + len(lyric_norms)
+            if e > len(tokens):
+                break
+            if tokens[e - 1]["segment_index"] > last_segment:
+                outside_window = True
+                break
+            if [token["norm"] for token in tokens[j:e]] == lyric_norms:
+                candidates.append((j, e))
+
+        if not candidates:
+            reason = "outside_window" if outside_window else "no_ordered_span_after_cursor"
+            rows.append(base_row(line_index, raw, "unmatched", cursor_before, [reason]))
+            continue
+        if len(candidates) > 1:
+            row = base_row(line_index, raw, "unmatched", cursor_before,
+                           ["ambiguous_ordered_span"], len(candidates))
+            row["candidates"] = [[j, e] for j, e in candidates]
+            rows.append(row)
+            continue
+
+        j, e = candidates[0]
+        span = tokens[j:e]
+        if all(token["measured_timer"] for token in span):
+            start, end = span[0]["start"], span[-1]["end"]
+            timing_basis = "word"
+        else:
+            first_segment = segments[span[0]["segment_index"]]
+            last = segments[span[-1]["segment_index"]]
+            start, end = _time(first_segment.get("start")), _time(last.get("end"))
+            timing_basis = "segment"
+        if (start is None or end is None or start < 0 or end < start
+                or (previous_start is not None and start < previous_start)):
+            reason = "backwards_start" if (start is not None and previous_start is not None
+                                           and start < previous_start) else "invalid_timing"
+            rows.append(base_row(line_index, raw, "unmatched", cursor_before,
+                                 [reason], 1))
+            continue
+
+        reasons = []
+        score = 1.0 if timing_basis == "word" else 0.5
+        if len(lyric_norms) == 1:
+            score = min(score, 0.33)
+            reasons.append("single_word")
+        if any(not token["source_consistent"] for token in span):
+            score = min(score, 0.33)
+            reasons.append("word_source_mismatch")
+        if previous_start is not None and start == previous_start:
+            reasons.append("non_increasing_start")
+        flagged = score < flag_below or bool(reasons)
+        pairs.append((start, raw.strip()))
+        row = base_row(line_index, raw, "matched", cursor_before, reasons, 1)
+        row.update({"start": round(start, 3), "end": round(end, 3),
+                    "stamp": lrc_stamp(start),
+                    "segment_span": [span[0]["segment_index"], span[-1]["segment_index"]],
+                    "word_span": [j, e], "timing_basis": timing_basis,
+                    "score": round(score, 3), "flagged": flagged,
+                    "cursor_after": e})
+        rows.append(row)
+        word_cursor = e
+        previous_start = start
+    return pairs, rows
 
 
 def to_lrc(pairs: list[tuple[float, str]]) -> str:

@@ -11,6 +11,12 @@ class AlignTests(unittest.TestCase):
         self.assertEqual(lrc_stamp(0), "00:00.00")
         self.assertEqual(lrc_stamp(65.25), "01:05.25")
 
+    def test_lrc_stamp_carries_rounded_seconds_into_minutes(self):
+        self.assertEqual(lrc_stamp(59.994), "00:59.99")
+        self.assertEqual(lrc_stamp(59.999), "01:00.00")
+        self.assertEqual(lrc_stamp(60), "01:00.00")
+        self.assertEqual(lrc_stamp(119.999), "02:00.00")
+
     def test_align_basic(self):
         segments = [
             {"start": 0.0, "end": 2.0, "text": "instrumental intro"},
