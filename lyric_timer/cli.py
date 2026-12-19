@@ -19,7 +19,6 @@ import transcriber as t  # installed shared dependency: paths, audio, model loca
 
 from .align import align_ordered, lrc_stamp, to_lrc
 
-APP = Path(__file__).resolve().parents[1]
 CONFIDENCE_SCHEMA = "lyric-timer/confidence-v1"
 FLAG_BELOW = 0.34
 

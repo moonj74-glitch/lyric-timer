@@ -16,7 +16,7 @@ authors = [{name = "Jason"}]
 dependencies = ["local-tape-transcriber==0.1.0"]
 
 [project.optional-dependencies]
-transcription = ["faster-whisper==1.2.1", "numpy==2.5.5"]
+transcription = ["local-tape-transcriber[transcription]==0.1.0"]
 dev = ["pytest>=9.0"]
 
 [project.scripts]
