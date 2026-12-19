@@ -15,8 +15,7 @@ import json
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "local-tape-transcriber"))
-import transcriber as t  # approved-path rules, audio reading, model location
+import transcriber as t  # installed shared dependency: paths, audio, model location
 
 from .align import align_ordered, lrc_stamp, to_lrc
 
@@ -123,7 +122,7 @@ def main(argv=None) -> int:
                           "api_calls": 0}, indent=2))
         return 0
     if not t.MODEL.is_dir():
-        t.fail("Local speech model is missing (expected under local-tape-transcriber/models).")
+        t.fail(f"Local speech model is missing: {t.MODEL}")
     source = t.approved(a.stem, exists=True) if a.stem else audio
     segments = transcribe(source, a.threads, word_timestamps=a.words)
     warnings = []

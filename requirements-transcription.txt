@@ -1,0 +1,4 @@
+-r requirements.txt
+# Optional local CPU transcription dependencies. Vibe Computer Code.
+faster-whisper==1.2.1
+numpy==2.5.5

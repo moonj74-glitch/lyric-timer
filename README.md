@@ -11,15 +11,26 @@ timestamps, not a word-level `.lrc`. Optional Whisper word timestamps improve th
 start chosen for safely matched lines. Every result remains approximate and must be
 reviewed against the audio before sync-critical use.
 
-## Use
+## Install and use
 
-On this PC, use the transcription virtualenv (verified 2026-12-18; the default
-`py` 3.15 does not have `faster_whisper`):
+From this repo root, with `local-tape-transcriber` checked out beside it, install
+both private local packages (no package-index publication):
 
 ```
-"C:\Users\jason\api-programs\local-tape-transcriber\.venv\Scripts\python.exe" -m lyric_timer --audio 'C:\...\Song.wav' --lyrics 'C:\...\Song.txt' --output 'C:\...\Song.lrc'
-"C:\Users\jason\api-programs\local-tape-transcriber\.venv\Scripts\python.exe" -m lyric_timer --audio 'C:\...\Song.wav' --lyrics 'C:\...\Song.txt' --output 'C:\...\Song.lrc' --run
-"C:\Users\jason\api-programs\local-tape-transcriber\.venv\Scripts\python.exe" -m lyric_timer ... --run --words --window 8 --stem 'C:\...\Song vocal.wav' --json
+py -m pip install -r requirements-transcription.txt
+```
+
+For preview/alignment work without the heavy transcription dependencies, use
+`py -m pip install -r requirements.txt` instead. The shared package supplies
+`transcriber`; this repo no longer modifies `sys.path` to reach a sibling checkout.
+`LOCAL_TAPE_TRANSCRIBER_ROOT`, `LOCAL_TAPE_TRANSCRIBER_MODEL`, and
+`LOCAL_TAPE_TRANSCRIBER_FFMPEG_BIN` configure the shared paths as documented in
+that package's README.
+
+```
+lyric-timer --audio 'C:\...\Song.wav' --lyrics 'C:\...\Song.txt' --output 'C:\...\Song.lrc'
+lyric-timer --audio 'C:\...\Song.wav' --lyrics 'C:\...\Song.txt' --output 'C:\...\Song.lrc' --run
+lyric-timer ... --run --words --window 8 --stem 'C:\...\Song vocal.wav' --json
 ```
 
 The first command is preview: no model run and no files written. The second writes
