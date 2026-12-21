@@ -114,3 +114,44 @@ def test_word_segment_source_mismatch_is_flagged():
     assert len(pairs) == 1 and rows[0]["flagged"] is True
     assert "word_source_mismatch" in rows[0]["reasons"]
     assert warnings == [{"segment_index": 0, "reason": "word_segment_text_mismatch"}]
+
+
+def test_unordered_word_timings_never_certified_as_word_basis():
+    # Three words, middle word's timing jumps ahead then the last word comes back:
+    # (0.1-0.5), (8.0-8.5), (2.0-2.5) inside segment 0-3. Must NOT be word-basis 1.0 unflagged.
+    segment = {"start": 0, "end": 3, "text": "one two three",
+               "words": [{"start": 0.1, "end": 0.5, "word": "one"},
+                         {"start": 8.0, "end": 8.5, "word": "two"},
+                         {"start": 2.0, "end": 2.5, "word": "three"}]}
+    pairs, rows = align_ordered(["one two three"], [segment])
+    assert len(pairs) == 1
+    row = rows[0]
+    assert row["timing_basis"] == "segment_fallback"
+    assert row["start"] == 0 and row["end"] == 3
+    assert row["flagged"] is True
+    assert "word_timing_unordered" in row["reasons"]
+    assert row["score"] < 1.0
+
+
+def test_negative_middle_word_timing_never_certified_as_word_basis():
+    segment = {"start": 0, "end": 3, "text": "one two three",
+               "words": [{"start": 0.1, "end": 0.5, "word": "one"},
+                         {"start": -1.0, "end": -0.5, "word": "two"},
+                         {"start": 2.0, "end": 2.5, "word": "three"}]}
+    pairs, rows = align_ordered(["one two three"], [segment])
+    assert len(pairs) == 1
+    row = rows[0]
+    assert row["timing_basis"] == "segment_fallback"
+    assert row["flagged"] is True and row["score"] < 1.0
+    assert any(r.startswith("word_timing") for r in row["reasons"])
+
+
+def test_normal_measured_order_still_word_basis_certified():
+    segment = {"start": 0, "end": 3, "text": "one two three",
+               "words": [{"start": 0.1, "end": 0.5, "word": "one"},
+                         {"start": 0.6, "end": 1.0, "word": "two"},
+                         {"start": 2.0, "end": 2.5, "word": "three"}]}
+    pairs, rows = align_ordered(["one two three"], [segment])
+    assert pairs == [(0.1, "one two three")]
+    row = rows[0]
+    assert row["timing_basis"] == "word" and row["score"] == 1.0 and row["flagged"] is False

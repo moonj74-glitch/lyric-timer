@@ -244,14 +244,32 @@ def align_ordered(lyric_lines: list[str], segments: list[dict], window: int = 8,
 
         j, e = candidates[0]
         span = tokens[j:e]
+        word_span_reasons = []
         if all(token["measured_timer"] for token in span):
+            # Every word in the span must carry finite, nonnegative, ordered
+            # timing before the span may be certified on word timestamps.
+            prev_start = None
+            for token in span:
+                ws, we = token["start"], token["end"]
+                if ws is None or we is None or ws < 0 or we < ws:
+                    word_span_reasons.append("word_timing_invalid")
+                    break
+                if prev_start is not None and ws < prev_start:
+                    word_span_reasons.append("word_timing_unordered")
+                    break
+                prev_start = ws
+        if all(token["measured_timer"] for token in span) and not word_span_reasons:
             start, end = span[0]["start"], span[-1]["end"]
             timing_basis = "word"
         else:
+            # Malformed word timings are never fully certified: fall back to the
+            # segment timing and flag the row with an explicit reason.
             first_segment = segments[span[0]["segment_index"]]
             last = segments[span[-1]["segment_index"]]
             start, end = _time(first_segment.get("start")), _time(last.get("end"))
             timing_basis = "segment"
+            if word_span_reasons:
+                timing_basis = "segment_fallback"
         if (start is None or end is None or start < 0 or end < start
                 or (previous_start is not None and start < previous_start)):
             reason = "backwards_start" if (start is not None and previous_start is not None
@@ -260,7 +278,7 @@ def align_ordered(lyric_lines: list[str], segments: list[dict], window: int = 8,
                                  [reason], 1))
             continue
 
-        reasons = []
+        reasons = list(word_span_reasons)
         score = 1.0 if timing_basis == "word" else 0.5
         if len(lyric_norms) == 1:
             score = min(score, 0.33)
