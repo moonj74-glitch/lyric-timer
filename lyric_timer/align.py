@@ -65,8 +65,17 @@ def align_verbose(lyric_lines: list[str], segments: list[dict], window: int = 8,
             if overlap > best_score:
                 best, best_score = i, overlap
         seg = segments[best]
+        seg_start = _time(seg.get("start"))
+        seg_end = _time(seg.get("end"))
+        if seg_start is None or seg_end is None or seg_end < seg_start:
+            # malformed segment timing: never crash; anchor to last known time, always flag
+            out.append((last_start, line.strip()))
+            report.append({"line": line.strip(), "start": round(last_start, 3), "segment": best,
+                           "score": 0.0, "flagged": True})
+            cursor = min(best + 1, len(segments) - 1)
+            continue
         if best_score <= 0:
-            start = seg["start"]  # no lexical match: segment start, keep time order
+            start = seg_start  # no lexical match: segment start, keep time order
         else:
             # word-level start when available: first segment word that matches the line
             start = None
@@ -74,11 +83,13 @@ def align_verbose(lyric_lines: list[str], segments: list[dict], window: int = 8,
             lw_set = set(lw)
             for w in seg_words_detail:
                 if words(w.get("word", "")) and lw_set & set(words(w.get("word", ""))):
-                    start = float(w.get("start", seg["start"]))
+                    start = _time(w.get("start"))
+                    if start is None:
+                        start = seg_start
                     break
             if start is None:
                 share = len(lw) / max(1, len(seg_words[best]))
-                start = seg["start"] + min(0.8, share) * (seg["end"] - seg["start"]) * 0.5
+                start = seg_start + min(0.8, share) * (seg_end - seg_start) * 0.5
         out.append((start, line.strip()))
         report.append({"line": line.strip(), "start": round(start, 3), "segment": best,
                        "score": round(max(0.0, best_score), 3),
@@ -275,4 +286,6 @@ def align_ordered(lyric_lines: list[str], segments: list[dict], window: int = 8,
 
 
 def to_lrc(pairs: list[tuple[float, str]]) -> str:
-    return "".join(f"[{lrc_stamp(t)}]{line}\n" for t, line in pairs)
+    # One LRC record per line: embedded newlines would corrupt the file.
+    return "".join(f"[{lrc_stamp(t)}]{line.replace(chr(13), ' ').replace(chr(10), ' ')}\n"
+                   for t, line in pairs)

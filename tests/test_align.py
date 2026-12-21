@@ -88,3 +88,17 @@ def test_word_level_start():
                        {"start": 2.5, "end": 3.0, "word": "today"}]}]
     pairs, report = align_verbose(["world"], segs)
     assert pairs[0][0] == 1.2  # word-level start, not segment midpoint
+
+
+def test_malformed_segment_timing_never_crashes():
+    from lyric_timer.align import align_verbose
+    pairs, rep = align_verbose(["hello"], [{"text": "hello world"}])  # no start/end
+    assert pairs == [(0.0, "hello")] and rep[0]["flagged"] is True
+    pairs, rep = align_verbose(["hello"], [{"text": "hello", "words": [{"word": "hello"}]}])
+    assert rep[0]["flagged"] is True
+
+
+def test_to_lrc_sanitizes_embedded_newlines():
+    from lyric_timer.align import to_lrc
+    out = to_lrc([(1.0, "line1\nline2"), (2.0, "ok")])
+    assert out == "[00:01.00]line1 line2\n[00:02.00]ok\n"
