@@ -155,3 +155,32 @@ def test_normal_measured_order_still_word_basis_certified():
     assert pairs == [(0.1, "one two three")]
     row = rows[0]
     assert row["timing_basis"] == "word" and row["score"] == 1.0 and row["flagged"] is False
+
+
+def test_earlier_word_ending_after_line_end_never_certified_as_word_basis():
+    # Starts are ordered, but "two" ends at 8.5, after the line's reported end
+    # (2.5, the last word's end) and after the segment end. Must NOT be word-basis 1.0.
+    segment = {"start": 0, "end": 3, "text": "one two three",
+               "words": [{"start": 0.1, "end": 0.5, "word": "one"},
+                         {"start": 0.6, "end": 8.5, "word": "two"},
+                         {"start": 2.0, "end": 2.5, "word": "three"}]}
+    pairs, rows = align_ordered(["one two three"], [segment])
+    assert len(pairs) == 1
+    row = rows[0]
+    assert row["timing_basis"] == "segment_fallback"
+    assert row["start"] == 0 and row["end"] == 3
+    assert row["flagged"] is True and row["score"] < 1.0
+    assert "word_timing_end_after_line_end" in row["reasons"]
+
+
+def test_ordinary_word_overlap_stays_word_basis_certified():
+    # "two" ends just after "three" starts, and ends exactly at the line end.
+    segment = {"start": 0, "end": 3, "text": "one two three",
+               "words": [{"start": 0.1, "end": 0.7, "word": "one"},
+                         {"start": 0.6, "end": 2.5, "word": "two"},
+                         {"start": 2.0, "end": 2.5, "word": "three"}]}
+    pairs, rows = align_ordered(["one two three"], [segment])
+    assert pairs == [(0.1, "one two three")]
+    row = rows[0]
+    assert row["timing_basis"] == "word" and row["score"] == 1.0 and row["flagged"] is False
+    assert row["end"] == 2.5

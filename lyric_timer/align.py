@@ -258,6 +258,13 @@ def align_ordered(lyric_lines: list[str], segments: list[dict], window: int = 8,
                     word_span_reasons.append("word_timing_unordered")
                     break
                 prev_start = ws
+            if not word_span_reasons:
+                # The line's word-basis end is the last word's end, so no earlier
+                # word may end after it. Ordinary overlaps (a word ending just
+                # after the next one starts) stay certified.
+                line_end = span[-1]["end"]
+                if any(token["end"] > line_end for token in span[:-1]):
+                    word_span_reasons.append("word_timing_end_after_line_end")
         if all(token["measured_timer"] for token in span) and not word_span_reasons:
             start, end = span[0]["start"], span[-1]["end"]
             timing_basis = "word"
