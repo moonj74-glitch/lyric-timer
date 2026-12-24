@@ -1,7 +1,7 @@
 """Ordered-alignment regressions. Author: Vibe Computer Code."""
 import pytest
 
-from lyric_timer.align import align_ordered, comparison_words, to_lrc
+from lyric_timer.align import align, align_ordered, comparison_words, to_lrc
 
 
 def measured_segment(start, end, words):
@@ -184,3 +184,19 @@ def test_ordinary_word_overlap_stays_word_basis_certified():
     row = rows[0]
     assert row["timing_basis"] == "word" and row["score"] == 1.0 and row["flagged"] is False
     assert row["end"] == 2.5
+
+
+def test_an_empty_word_entry_does_not_stop_the_matching():
+    segment = measured_segment(0, 3, [(0.1, 0.5, "one"), (0.6, 1.0, "two")])
+    segment["words"] += [None, "three", {"word": None}, {"word": 4}]
+    pairs, rows = align_ordered(["one two"], [segment])
+    assert pairs == [(0.1, "one two")] and rows[0]["timing_basis"] == "word"
+    assert align(["one two"], [segment]) == [(0.1, "one two")]
+
+
+def test_a_line_ending_before_the_line_above_is_flagged():
+    segments = [measured_segment(0, 9, [(0.1, 0.5, "one"), (0.6, 8.5, "two")]),
+                measured_segment(1, 3, [(1.0, 1.5, "three"), (1.6, 2.0, "four")])]
+    _, rows = align_ordered(["one two", "three four"], segments)
+    assert [r["flagged"] for r in rows] == [False, True]
+    assert "ends_before_previous_line" in rows[1]["reasons"]

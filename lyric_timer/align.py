@@ -81,7 +81,7 @@ def align_verbose(lyric_lines: list[str], segments: list[dict], window: int = 8,
             start = None
             seg_words_detail = seg.get("words") or []
             lw_set = set(lw)
-            for w in seg_words_detail:
+            for w in filter(_is_word, seg_words_detail):
                 if words(w.get("word", "")) and lw_set & set(words(w.get("word", ""))):
                     start = _time(w.get("start"))
                     if start is None:
@@ -113,6 +113,11 @@ def comparison_words(text: str) -> list[str]:
     return re.findall(r"[^\W_]+", normalized, flags=re.UNICODE)
 
 
+def _is_word(entry) -> bool:
+    """An empty or damaged word entry is passed over; the line is then timed without it and flagged."""
+    return isinstance(entry, dict) and isinstance(entry.get("word", ""), str)
+
+
 def _time(value):
     try:
         result = float(value)
@@ -131,7 +136,7 @@ def _flatten_transcript(segments: list[dict], warnings: list):
         details = segment.get("words") or []
         segment_tokens = []
         detail_norms = []
-        for detail_index, detail in enumerate(details):
+        for detail in filter(_is_word, details):
             norms = comparison_words(detail.get("word", ""))
             start = _time(detail.get("start"))
             end = _time(detail.get("end"))
@@ -187,7 +192,7 @@ def align_ordered(lyric_lines: list[str], segments: list[dict], window: int = 8,
     pairs = []
     rows = []
     word_cursor = 0
-    previous_start = None
+    previous_start = previous_end = None
 
     def base_row(line_index, raw, status, cursor_before, reasons,
                  candidate_count=0):
@@ -295,6 +300,8 @@ def align_ordered(lyric_lines: list[str], segments: list[dict], window: int = 8,
             reasons.append("word_source_mismatch")
         if previous_start is not None and start == previous_start:
             reasons.append("non_increasing_start")
+        if previous_end is not None and end < previous_end:
+            reasons.append("ends_before_previous_line")
         flagged = score < flag_below or bool(reasons)
         pairs.append((start, raw.strip()))
         row = base_row(line_index, raw, "matched", cursor_before, reasons, 1)
@@ -306,7 +313,7 @@ def align_ordered(lyric_lines: list[str], segments: list[dict], window: int = 8,
                     "cursor_after": e})
         rows.append(row)
         word_cursor = e
-        previous_start = start
+        previous_start, previous_end = start, end
     return pairs, rows
 
 
