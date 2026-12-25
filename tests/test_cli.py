@@ -122,3 +122,17 @@ def test_sidecar_publication_failure_preserves_new_lrc_and_reports_it(inputs, mo
         cli.main(["--audio", str(audio), "--lyrics", str(lyrics),
                   "--output", str(out), "--run"])
     assert out.exists() and not cli.confidence_path(out).exists()
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "cp1252", "utf-16"])
+def test_lyrics_saved_by_older_programs_are_read(tmp_path, encoding):
+    path = tmp_path / "song.txt"
+    path.write_text("I don\u2019t know\nCaf\u00e9 light\n", encoding=encoding)
+    assert cli.read_lyrics(path) == ["I don\u2019t know", "Caf\u00e9 light"]
+
+
+def test_the_preview_reads_an_older_lyrics_file(inputs, capsys):
+    audio, lyrics, out = inputs
+    lyrics.write_text("I don\u2019t know\nline two\n", encoding="cp1252")
+    assert cli.main(["--audio", str(audio), "--lyrics", str(lyrics), "--output", str(out)]) == 0
+    assert json.loads(capsys.readouterr().out)["lyric_lines"] == 2

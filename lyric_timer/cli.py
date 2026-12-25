@@ -41,6 +41,17 @@ def transcribe(audio: Path, threads: int, word_timestamps: bool = False) -> list
     return segs
 
 
+def read_lyrics(path: Path) -> list[str]:
+    """Lyrics as saved by today's Notepad (UTF-8), or by older programs (Windows "ANSI" or "Unicode")."""
+    raw = path.read_bytes()
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return raw.decode("utf-16").splitlines()
+    try:
+        return raw.decode("utf-8-sig").splitlines()
+    except UnicodeDecodeError:
+        return raw.decode("cp1252", errors="replace").splitlines()
+
+
 def confidence_path(output: Path) -> Path:
     return Path(str(output) + ".confidence.json")
 
@@ -112,7 +123,7 @@ def main(argv=None) -> int:
     if output.suffix.lower() != ".lrc":
         t.fail("Output must be a .lrc file")
 
-    lines = lyrics.read_text(encoding="utf-8-sig").splitlines()
+    lines = read_lyrics(lyrics)
     if not a.run:
         print(json.dumps({"mode": "preview", "audio": str(audio), "output": str(output),
                           "confidence_sidecar": str(sidecar),
