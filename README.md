@@ -54,7 +54,8 @@ sidecar must not exist.
 - One-word matches are always flagged and their confidence is capped at `0.33`.
   Ambiguous repeated words receive no timestamp. A line that is sung again later but was
   heard fewer times gets none either when other lines could be lost by a guess, and is
-  flagged when they could not (`repeat_may_be_a_later_one`). A line that begins in the middle of a segment gets the
+  flagged when they could not (`repeat_may_be_a_later_one`). A later repeat that gets the time an earlier one
+  was not given is flagged too (`repeat_may_be_an_earlier_one`). A line that begins in the middle of a segment gets the
   segment's start, which is early, and is flagged (`starts_mid_segment`). Backwards timestamps are rejected,
   not clamped. Word/segment text mismatches are flagged. LRC formatting rounds total
   centiseconds before splitting minutes/seconds, so `59.999` becomes `01:00.00`, never

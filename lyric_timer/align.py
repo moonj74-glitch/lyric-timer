@@ -190,13 +190,13 @@ def _times_heard(tokens: list[dict], line: list[str], start: int) -> int:
 def _lines_at_risk(coming: list[list[str]], tokens: list[dict], word_cursor: int, j: int, heard: int) -> bool:
     """True when timing coming[0] at token j could lose a line. It was heard fewer times than it is sung, so j may
     be any of the first few repeats. Nothing is lost when only its own repeats lie between, or when a line
-    between them is heard after j and not before it."""
+    between them is heard after j as often as it is still sung, and not before it."""
     repeats = [i for i, line in enumerate(coming) if line == coming[0]]
     between = [line for line in coming[:repeats[len(repeats) - heard]] if line != coming[0]]
     if not between:
         return False
     before = [_times_heard(tokens[:j], line, word_cursor) for line in between]
-    return any(before) or not any(_times_heard(tokens, line, j) for line in between)
+    return any(before) or not any(_times_heard(tokens, line, j) >= coming.count(line) for line in between)
 
 
 def align_ordered(lyric_lines: list[str], segments: list[dict], window: int = 8,
@@ -217,6 +217,7 @@ def align_ordered(lyric_lines: list[str], segments: list[dict], window: int = 8,
     pairs = []
     rows = []
     word_cursor = 0
+    refused = set()     # spans an earlier repeat was not given
     previous_start = previous_end = None
 
     def base_row(line_index, raw, status, cursor_before, reasons,
@@ -281,6 +282,7 @@ def align_ordered(lyric_lines: list[str], segments: list[dict], window: int = 8,
             heard = _times_heard(tokens, lyric_norms, word_cursor)
             maybe_later = coming.count(lyric_norms) > heard
             if maybe_later and _lines_at_risk(coming, tokens, word_cursor, j, heard):
+                refused.add(j)
                 rows.append(base_row(line_index, raw, "unmatched", cursor_before,
                                      ["repeat_may_be_a_later_one"], 1))
                 continue
@@ -332,6 +334,8 @@ def align_ordered(lyric_lines: list[str], segments: list[dict], window: int = 8,
         score = 1.0 if timing_basis == "word" else 0.5
         if maybe_later:
             reasons.append("repeat_may_be_a_later_one")
+        if j in refused:
+            reasons.append("repeat_may_be_an_earlier_one")
         if len(lyric_norms) == 1:
             score = min(score, 0.33)
             reasons.append("single_word")

@@ -20,6 +20,20 @@ def test_a_misheard_repeat_does_not_take_the_time_of_the_later_one():
     assert [r["start"] for r in rows[1:]] == [14.0, 19.0]
 
 
+def test_two_misheard_lines_do_not_take_the_times_of_their_repeats():
+    lines = ["hold me now", "the river runs cold"] * 2
+    _, rows = align_ordered(lines, [seg(10, 13, "told me now"), seg(14, 18, "the liver runs cold"), seg(19, 22, "hold me now"),
+                                    seg(23, 26, "the river runs cold")])
+    assert [r["start"] for r in rows] == [None, None, 19.0, 23.0]
+
+
+def test_a_last_repeat_given_the_time_the_first_was_refused_is_flagged():
+    lines = ["hold me now", "the river runs cold", "hold me now"]
+    _, rows = align_ordered(lines, [seg(5, 8, "oh yeah"), seg(10, 13, "hold me now"), seg(14, 18, "the liver runs cold"),
+                                    seg(19, 22, "told me now")])
+    assert rows[2]["flagged"] and "repeat_may_be_an_earlier_one" in rows[2]["reasons"]
+
+
 def test_a_repeat_that_was_heard_every_time_still_matches_after_extra_words():
     lines = ["hold me now", "the river runs cold", "hold me now"]
     heard = [seg(5, 8, "oh yeah"), seg(10, 13, "hold me now"), seg(14, 18, "the river runs cold")]
