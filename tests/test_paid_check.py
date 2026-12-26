@@ -115,3 +115,25 @@ def test_a_second_file_that_cannot_be_written_is_told_in_a_sentence(ready, monke
     said = capsys.readouterr().err
     assert stop.value.code == 2 and said.startswith("STOPPED: ") and "song.lrc" in said
     assert calls[0].read_text(encoding="utf-8").startswith("[00:01.00]")
+
+
+def test_a_match_does_not_use_up_the_start_of_the_next_line():
+    lines = ["come back", "come back home", "come back"]
+    _, rows = align_ordered(lines, [seg(1, 2, "some black"), seg(3, 4, "come back home"), seg(5, 6, "some black")])
+    assert rows[1]["start"] == 3.0
+
+
+def test_a_longer_line_that_starts_like_a_refused_one_is_not_called_a_repeat():
+    lines = ["hold me", "river runs", "hold me now", "hold me"]
+    _, rows = align_ordered(lines, [seg(1, 2, "river runs"), seg(3, 4, "hold me now")])
+    assert rows[2]["start"] == 3.0 and "repeat_may_be_an_earlier_one" not in rows[2]["reasons"]
+
+
+def test_the_other_way_to_start_it_tells_a_problem_in_a_sentence(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["lyric_timer", str(tmp_path / "none.txt"), str(tmp_path / "none.json")])
+    monkeypatch.delitem(sys.modules, "lyric_timer.__main__", raising=False)
+    monkeypatch.delattr(sys.modules["lyric_timer"], "__main__", raising=False)
+    monkeypatch.setattr(cli, "main", lambda *a: (_ for _ in ()).throw(RuntimeError("the second file")))
+    with pytest.raises(SystemExit) as stop:
+        exec(compile(open(cli.__file__, encoding="utf-8").read(), cli.__file__, "exec"), {"__name__": "__main__", "__package__": "lyric_timer"})
+    assert stop.value.code == 2 and "STOPPED: the second file" in capsys.readouterr().err
