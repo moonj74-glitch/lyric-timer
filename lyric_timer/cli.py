@@ -113,6 +113,8 @@ def main(argv=None) -> int:
     p.add_argument("--window", type=int, default=8,
                    help="matching window in transcript segments (default 8; minimum 1)")
     a = p.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):  # a letter this window cannot show must not stop a finished run
+        sys.stdout.reconfigure(errors="backslashreplace")
     if a.window < 1:
         t.fail("--window must be at least 1 transcript segment")
 

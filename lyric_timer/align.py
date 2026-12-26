@@ -175,13 +175,26 @@ def _flatten_transcript(segments: list[dict], warnings: list):
     return tokens
 
 
+def _times_heard(tokens: list[dict], line: list[str], start: int) -> int:
+    """How often these words come, in order and one after the other, from here to the end."""
+    heard = [token["norm"] for token in tokens]
+    count, j = 0, start
+    while j + len(line) <= len(heard):
+        if heard[j:j + len(line)] == line:
+            count, j = count + 1, j + len(line)
+        else:
+            j += 1
+    return count
+
+
 def align_ordered(lyric_lines: list[str], segments: list[dict], window: int = 8,
                   flag_below: float = 0.34, warnings: list = None):
     """Align exact ordered word spans with a non-decreasing global word cursor.
 
     Returns `(matched_pairs, rows)`. Only matched pairs receive LRC timestamps.
     Rows cover every input line, including unmatched and skipped lines. Ambiguous
-    or unmatched lines never consume transcript words. `window` remains measured
+    or unmatched lines never consume transcript words. A line sung more often than
+    it was heard is not matched past other words, because it may be a later repeat. `window` remains measured
     in transcript segments, relative to the segment containing the word cursor.
     """
     if window < 1:
@@ -248,6 +261,16 @@ def align_ordered(lyric_lines: list[str], segments: list[dict], window: int = 8,
             continue
 
         j, e = candidates[0]
+        # Words were passed over to get here. If this line is sung again later and was not heard
+        # every time, the one we found may be the later one. Taking it could lose the lines between.
+        maybe_later = False
+        if j > word_cursor:
+            coming = [norms for norms in map(comparison_words, lyric_lines[line_index:]) if norms]
+            maybe_later = coming.count(lyric_norms) > _times_heard(tokens, lyric_norms, word_cursor)
+            if maybe_later and coming[1] != lyric_norms:
+                rows.append(base_row(line_index, raw, "unmatched", cursor_before,
+                                     ["repeat_may_be_a_later_one"], 1))
+                continue
         span = tokens[j:e]
         word_span_reasons = []
         if all(token["measured_timer"] for token in span):
@@ -291,7 +314,11 @@ def align_ordered(lyric_lines: list[str], segments: list[dict], window: int = 8,
             continue
 
         reasons = list(word_span_reasons)
+        if timing_basis != "word" and span[0]["token_index"] > 0:
+            reasons.append("starts_mid_segment")  # the time is the segment's start, so it is early
         score = 1.0 if timing_basis == "word" else 0.5
+        if maybe_later:
+            reasons.append("repeat_may_be_a_later_one")
         if len(lyric_norms) == 1:
             score = min(score, 0.33)
             reasons.append("single_word")
