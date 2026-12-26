@@ -38,6 +38,22 @@ def test_the_same_line_twice_in_a_row_is_timed_but_flagged_when_heard_once():
     assert rows[0]["start"] == 5.0 and rows[0]["flagged"] and "repeat_may_be_a_later_one" in rows[0]["reasons"]
 
 
+@pytest.mark.parametrize("river", ["the river runs cold", "the liver runs cold"])
+def test_a_third_repeat_past_other_lines_is_not_taken_for_the_first(river):
+    lines = ["hold me now", "hold me now", "the river runs cold", "hold me now"]
+    heard = [seg(1, 4, "told me now"), seg(5, 8, "told me now"), seg(10, 13, river), seg(19, 22, "hold me now")]
+    _, rows = align_ordered(lines, heard)
+    assert [r["start"] for r in rows[:2]] == [None, None] and rows[2]["start"] == (10.0 if "river" in river else None)
+
+
+def test_a_first_repeat_after_extra_words_keeps_its_time_when_the_later_one_is_misheard():
+    lines = ["hold me now", "the river runs cold", "hold me now"]
+    heard = [seg(5, 8, "oh yeah"), seg(10, 13, "hold me now"), seg(14, 18, "the river runs cold"), seg(19, 22, "told me now")]
+    _, rows = align_ordered(lines, heard)
+    assert [r["start"] for r in rows] == [10.0, 14.0, None]
+    assert rows[0]["flagged"] and "repeat_may_be_a_later_one" in rows[0]["reasons"]
+
+
 def test_a_line_that_starts_inside_a_segment_is_flagged():
     _, rows = align_ordered(["walking down the empty street tonight", "I call your name"],
                             [seg(5, 10, "walking down the"), seg(10, 20, "empty street tonight I call your name")])

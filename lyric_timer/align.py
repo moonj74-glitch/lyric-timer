@@ -187,6 +187,18 @@ def _times_heard(tokens: list[dict], line: list[str], start: int) -> int:
     return count
 
 
+def _lines_at_risk(coming: list[list[str]], tokens: list[dict], word_cursor: int, j: int, heard: int) -> bool:
+    """True when timing coming[0] at token j could lose a line. It was heard fewer times than it is sung, so j may
+    be any of the first few repeats. Nothing is lost when only its own repeats lie between, or when a line
+    between them is heard after j and not before it."""
+    repeats = [i for i, line in enumerate(coming) if line == coming[0]]
+    between = [line for line in coming[:repeats[len(repeats) - heard]] if line != coming[0]]
+    if not between:
+        return False
+    before = [_times_heard(tokens[:j], line, word_cursor) for line in between]
+    return any(before) or not any(_times_heard(tokens, line, j) for line in between)
+
+
 def align_ordered(lyric_lines: list[str], segments: list[dict], window: int = 8,
                   flag_below: float = 0.34, warnings: list = None):
     """Align exact ordered word spans with a non-decreasing global word cursor.
@@ -266,8 +278,9 @@ def align_ordered(lyric_lines: list[str], segments: list[dict], window: int = 8,
         maybe_later = False
         if j > word_cursor:
             coming = [norms for norms in map(comparison_words, lyric_lines[line_index:]) if norms]
-            maybe_later = coming.count(lyric_norms) > _times_heard(tokens, lyric_norms, word_cursor)
-            if maybe_later and coming[1] != lyric_norms:
+            heard = _times_heard(tokens, lyric_norms, word_cursor)
+            maybe_later = coming.count(lyric_norms) > heard
+            if maybe_later and _lines_at_risk(coming, tokens, word_cursor, j, heard):
                 rows.append(base_row(line_index, raw, "unmatched", cursor_before,
                                      ["repeat_may_be_a_later_one"], 1))
                 continue
