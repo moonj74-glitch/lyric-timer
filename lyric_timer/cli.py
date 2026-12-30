@@ -28,6 +28,8 @@ def transcribe(audio: Path, threads: int, word_timestamps: bool = False) -> list
     model = WhisperModel(str(t.MODEL), device="cpu", compute_type="int8",
                          cpu_threads=threads, num_workers=1, local_files_only=True)
     signal = t.read_audio(audio, 0, t.probe(audio))
+    if word_timestamps and not (signal.any() if hasattr(signal, "any") else any(signal)):
+        return []
     parts, _ = model.transcribe(signal, language="en", beam_size=5,
                                 vad_filter=False, condition_on_previous_text=False,
                                 word_timestamps=word_timestamps)
@@ -73,7 +75,6 @@ def _write_outputs(output: Path, sidecar: Path, pairs, rows, *, source: Path,
     sidecar_data = {
         "schema": CONFIDENCE_SCHEMA,
         "lrc": str(output),
-        "lrc_sha256": hashlib.sha256(lrc_text.encode("utf-8")).hexdigest(),
         "source": str(source),
         "word_timestamps_requested": words_requested,
         "window": window,
@@ -91,6 +92,7 @@ def _write_outputs(output: Path, sidecar: Path, pairs, rows, *, source: Path,
     # never delete or overwrite it to make the pair look atomic.
     t.exclusive(output, lrc_text)
     try:
+        sidecar_data["lrc_sha256"] = hashlib.sha256(output.read_bytes()).hexdigest()
         t.exclusive(sidecar, json.dumps(sidecar_data, ensure_ascii=False, indent=2,
                                        allow_nan=False) + "\n")
     except Exception as exc:
@@ -98,6 +100,11 @@ def _write_outputs(output: Path, sidecar: Path, pairs, rows, *, source: Path,
             f"Confidence sidecar failed at {sidecar}; the new LRC remains at {output} "
             f"for manual recovery. Nothing was overwritten. Original error: {exc}") from exc
     return sidecar_data
+
+
+def _revision(path):
+    info = path.stat()
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
 
 
 def main(argv=None) -> int:
@@ -126,6 +133,7 @@ def main(argv=None) -> int:
         t.fail("Output must be a .lrc file")
 
     source = t.approved(a.stem, exists=True) if a.stem else audio
+    watched = {p: _revision(p) for p in (source, lyrics)} if a.run and a.words else {}
     lines = read_lyrics(lyrics)
     if not a.run:
         print(json.dumps({"mode": "preview", "audio": str(audio), "output": str(output),
@@ -140,6 +148,20 @@ def main(argv=None) -> int:
     warnings = []
     pairs, report = align_ordered(lines, segments, window=a.window,
                                   flag_below=FLAG_BELOW, warnings=warnings)
+    for path, revision in watched.items():
+        if _revision(path) != revision:
+            raise ValueError(f"Input changed during transcription: {path}. No output written.")
+    if a.words and not pairs:
+        reason = "No lines could be timed. No output written."
+        if a.json:
+            print(json.dumps({"mode": "run", "status": "failed", "error": reason,
+                              "output": None, "confidence_sidecar": None, "timed_lines": 0,
+                              "lines": [_json_line(r) for r in report],
+                              "transcript_warnings": warnings, "word_timestamps": True,
+                              "api_calls": 0, "local_only": True}))
+        else:
+            print(f"STOPPED: {reason}", file=sys.stderr)
+        return 1
     _write_outputs(output, sidecar, pairs, report, source=source,
                                   words_requested=a.words, window=a.window,
                                   warnings=warnings)

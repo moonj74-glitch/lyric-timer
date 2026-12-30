@@ -126,6 +126,26 @@ def _time(value):
     return result if math.isfinite(result) else None
 
 
+def _join_contractions(details, text_norms):
+    """Join split suffixes only when the segment confirms the full spelling."""
+    joined = []
+    count = 0
+    for detail in filter(_is_word, details):
+        word = detail.get("word", "")
+        if joined and word.startswith(("'", "’")) and comparison_words(word):
+            prev = joined[-1]
+            spelling = prev.get("word", "") + word
+            if count and comparison_words(spelling) == text_norms[count-1:count]:
+                a, b, c, d = map(_time, (prev.get("start"), prev.get("end"),
+                                        detail.get("start"), detail.get("end")))
+                valid = None not in (a, b, c, d) and 0 <= a < b <= d and a <= c < d
+                joined[-1] = {"word": spelling, "start": a if valid else None, "end": d}
+                continue
+        joined.append(detail)
+        count += len(comparison_words(word))
+    return joined
+
+
 def _flatten_transcript(segments: list[dict], warnings: list):
     """One ordered token source per segment, preserving duplicates and order."""
     tokens = []
@@ -136,19 +156,21 @@ def _flatten_transcript(segments: list[dict], warnings: list):
         details = segment.get("words") or []
         segment_tokens = []
         detail_norms = []
-        for detail in filter(_is_word, details):
+        for detail in _join_contractions(details, text_norms):
             norms = comparison_words(detail.get("word", ""))
             start = _time(detail.get("start"))
             end = _time(detail.get("end"))
-            measured = (len(norms) == 1 and start is not None and end is not None
-                        and end >= start)
-            for norm in norms:
+            compound = any(mark in detail["word"] for mark in "-‐‑") if norms else False
+            measured = ((len(norms) == 1 or compound) and start is not None
+                        and end is not None and end > start)
+            for part, norm in enumerate(norms):
                 detail_norms.append(norm)
                 segment_tokens.append({
                     "norm": norm, "start": start, "end": end,
                     "segment_index": segment_index,
                     "token_index": len(segment_tokens),
                     "measured_timer": measured,
+                    "part": part, "parts": len(norms),
                     "token_source": "words",
                     "source_consistent": True,
                 })
@@ -220,6 +242,7 @@ def align_ordered(lyric_lines: list[str], segments: list[dict], window: int = 8,
     word_cursor = 0
     refused = set()     # spans an earlier repeat was not given
     previous_start = previous_end = None
+    last_word_start = None
 
     def base_row(line_index, raw, status, cursor_before, reasons,
                  candidate_count=0):
@@ -275,6 +298,17 @@ def align_ordered(lyric_lines: list[str], segments: list[dict], window: int = 8,
             continue
 
         j, e = candidates[0]
+        # A lone refrain may be just the beginning of the next, longer line.
+        if j == word_cursor and line_index + 1 < len(lyric_lines):
+            following = comparison_words(lyric_lines[line_index + 1])
+            if (len(following) > len(lyric_norms) and following[:len(lyric_norms)] == lyric_norms
+                    and [t["norm"] for t in tokens[j:j + len(following)]] == following
+                    and tokens[j + len(following) - 1]["segment_index"] <= last_segment
+                    and lyric_norms in map(comparison_words, lyric_lines[line_index + 2:])
+                    and _times_heard(tokens, lyric_norms, j) == 1):
+                rows.append(base_row(line_index, raw, "unmatched", cursor_before,
+                                     ["repeat_overlaps_next_line"], 1))
+                continue
         # Words were passed over to get here. If this line is sung again later and was not heard
         # every time, the one we found may be the later one. Taking it could lose the lines between.
         maybe_later = False
@@ -294,7 +328,9 @@ def align_ordered(lyric_lines: list[str], segments: list[dict], window: int = 8,
         if all(token["measured_timer"] for token in span):
             # Every word in the span must carry finite, nonnegative, ordered
             # timing before the span may be certified on word timestamps.
-            prev_start = None
+            if span[0]["part"] or span[-1]["part"] + 1 != span[-1]["parts"]:
+                word_span_reasons.append("partial_word")
+            prev_start = last_word_start
             for token in span:
                 ws, we = token["start"], token["end"]
                 if ws is None or we is None or ws < 0 or we < ws:
@@ -304,13 +340,17 @@ def align_ordered(lyric_lines: list[str], segments: list[dict], window: int = 8,
                     word_span_reasons.append("word_timing_unordered")
                     break
                 prev_start = ws
-            if not word_span_reasons:
-                # The line's word-basis end is the last word's end, so no earlier
-                # word may end after it. Ordinary overlaps (a word ending just
-                # after the next one starts) stay certified.
-                line_end = span[-1]["end"]
-                if any(token["end"] > line_end for token in span[:-1]):
-                    word_span_reasons.append("word_timing_end_after_line_end")
+            for token in span:
+                owner = segments[token["segment_index"]]
+                lo, hi = _time(owner.get("start")), _time(owner.get("end"))
+                if ((lo is not None and token["start"] < lo)
+                        or (hi is not None and token["end"] > hi)):
+                    word_span_reasons.append("word_outside_segment")
+                    break
+            # Keep this independent: a word can overrun both line and segment.
+            line_end = span[-1]["end"]
+            if any(token["end"] > line_end for token in span[:-1]):
+                word_span_reasons.append("word_timing_end_after_line_end")
         if all(token["measured_timer"] for token in span) and not word_span_reasons:
             start, end = span[0]["start"], span[-1]["end"]
             timing_basis = "word"
@@ -360,6 +400,8 @@ def align_ordered(lyric_lines: list[str], segments: list[dict], window: int = 8,
                     "cursor_after": e})
         rows.append(row)
         word_cursor = e
+        if timing_basis == "word":
+            last_word_start = span[-1]["start"]
         previous_start, previous_end = start, end
     return pairs, rows
 
