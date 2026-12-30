@@ -289,6 +289,8 @@ def align_ordered(lyric_lines: list[str], segments: list[dict], window: int = 8,
                 continue
         span = tokens[j:e]
         word_span_reasons = []
+        if any(t["token_source"] == "words" and not t["measured_timer"] for t in span):
+            word_span_reasons.append("word_timing_invalid")
         if all(token["measured_timer"] for token in span):
             # Every word in the span must carry finite, nonnegative, ordered
             # timing before the span may be certified on word timestamps.
@@ -343,7 +345,7 @@ def align_ordered(lyric_lines: list[str], segments: list[dict], window: int = 8,
         if any(not token["source_consistent"] for token in span):
             score = min(score, 0.33)
             reasons.append("word_source_mismatch")
-        if previous_start is not None and start == previous_start:
+        if previous_start is not None and lrc_stamp(start) == lrc_stamp(previous_start):
             reasons.append("non_increasing_start")
         if previous_end is not None and end < previous_end:
             reasons.append("ends_before_previous_line")

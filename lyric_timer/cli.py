@@ -125,6 +125,7 @@ def main(argv=None) -> int:
     if output.suffix.lower() != ".lrc":
         t.fail("Output must be a .lrc file")
 
+    source = t.approved(a.stem, exists=True) if a.stem else audio
     lines = read_lyrics(lyrics)
     if not a.run:
         print(json.dumps({"mode": "preview", "audio": str(audio), "output": str(output),
@@ -135,7 +136,6 @@ def main(argv=None) -> int:
         return 0
     if not t.MODEL.is_dir():
         t.fail(f"Local speech model is missing: {t.MODEL}")
-    source = t.approved(a.stem, exists=True) if a.stem else audio
     segments = transcribe(source, a.threads, word_timestamps=a.words)
     warnings = []
     pairs, report = align_ordered(lines, segments, window=a.window,
