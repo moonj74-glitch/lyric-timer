@@ -43,7 +43,8 @@ sidecar must not exist.
   heard a little differently still counts, so one misheard word does not lose a line.
 - A chorus is timed each time it is sung. Title, credits, "(Solo)" and other lines nobody sings get no time.
 - **No guessing.** When a line fits in two places about equally well, such as a hook sung four times and heard
-  three times, it gets no time (`more_than_one_place`). A line with fewer than half its words heard gets none
+  three times, or a chorus the singer repeats although the sheet has it once, it gets no time
+  (`more_than_one_place`). A line with fewer than half its words heard gets none
   either (`few_of_its_words_heard`, or `not_heard`).
 - A line gets the time of its first word. If that word was heard as something else, the unclear word just before
   counts; if it was not heard at all, the line is flagged (`first_word_not_heard`) because its time may be late.

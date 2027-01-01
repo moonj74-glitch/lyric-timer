@@ -72,6 +72,17 @@ def test_no_guess_when_the_singer_adds_one():
     assert times([ONE, HOOK, TWO], heard([ONE, HOOK, HOOK, TWO])) == [0, None, 15]
 
 
+def test_a_chorus_sung_again_that_is_not_on_the_sheet_is_noticed_although_a_word_was_misheard():
+    """Claude Duet's example: the line got the time of the second singing, without a flag."""
+    sheet = [ONE, "shine on my little river", THREE]
+    sound = heard([ONE, "shine on my little window", "shine on my little river", THREE])
+    _, rows = align_song(sheet, sound)
+    assert [r["start"] for r in rows] == [0, None, 15] and rows[1]["reasons"] == ["more_than_one_place"]
+    chorus = ["shine on my little river", "burning all the night", "till the morning comes"]
+    sung = [ONE, "shine on my little window", *chorus[1:], *chorus, TWO, THREE]
+    assert times([ONE, *chorus, TWO, THREE], heard(sung)) == [0, None, None, None, 35, 40]
+
+
 def test_a_missed_chorus_leaves_only_its_own_line_open():
     song = [ONE, HOOK, TWO, HOOK, THREE, HOOK, HOOK]
     assert times(song, heard([ONE, HOOK, TWO, THREE, HOOK, HOOK])) == [0, 5, 10, None, 15, 20, 25]
@@ -86,23 +97,33 @@ def test_a_stray_word_long_before_the_line_does_not_make_it_early():
     assert rows[1]["start"] == 20.0 and "pause_inside_the_line" in rows[1]["reasons"]
 
 
-def test_noisy_made_up_songs_hardly_ever_get_a_wrong_time_without_a_flag():
-    """One word in six is heard wrong, one in twenty is missing, one line in ten is not heard at all."""
+@pytest.mark.parametrize("extra_chorus", [False, True])
+def test_noisy_made_up_songs_hardly_ever_get_a_wrong_time_without_a_flag(extra_chorus):
+    """One word in six is heard wrong, one in twenty is missing, one line in ten is not heard at all. With an extra
+    chorus the singer repeats one that is not on the sheet again."""
     dice = random.Random(4)
-    vocabulary = [f"w{a}{b}rt" for a in "abcdefghijklmnopqrst" for b in "abcdefghijklmnopqrst"]
+    sounds = [a + b for a in "bcdfghjklmnprstvw" for b in "aeiou"]
+    vocabulary = ["".join(dice.choice(sounds) for _ in range(dice.randint(1, 3))) + dice.choice(["", "n", "r", "st", "ng"])
+                  for _ in range(600)] + ["the", "and", "i", "to", "you", "me", "in", "my"] * 12
 
     def line(low, high):
         return " ".join(dice.choice(vocabulary) for _ in range(dice.randint(low, high)))
     right = wrong = 0
     for _ in range(100):
-        verses, chorus = [line(3, 8) for _ in range(12)], [line(2, 6) for _ in range(3)]
-        sheet = ["A Title", ""] + [x for i in range(0, 12, 4) for x in verses[i:i + 4] + chorus]
+        verses, chorus = [line(3, 8) for _ in range(12)], [line(3, 6) for _ in range(3)]
+        sheet, sung = ["A Title", ""], []
+        for i in range(0, 12, 4):
+            for text in verses[i:i + 4] + chorus:
+                sung.append((len(sheet), text))
+                sheet.append(text)
+            if extra_chorus and i == 4:
+                sung += [(None, text) for text in chorus]
         now, truth, sound = 0.0, {}, []
-        for k, text in enumerate(sheet[2:], 2):
+        for k, text in sung:
             now += dice.choice([4, 5, 6, 20])
             truth[k] = now
             words = [w if dice.random() > 0.15 else dice.choice(vocabulary) for w in text.split() if dice.random() > 0.05]
-            if words and dice.random() > 0.1:
+            if words and (k is None or dice.random() > 0.1):
                 sound.append(at(now, " ".join(words)))
         for k, row in enumerate(align_song(sheet, sound)[1]):
             if k in truth and row["start"] is not None and not row["flagged"]:
@@ -110,7 +131,7 @@ def test_noisy_made_up_songs_hardly_ever_get_a_wrong_time_without_a_flag():
                     right += 1
                 else:
                     wrong += 1
-    assert right > 1000 and wrong <= right // 200, (right, wrong)
+    assert right > 900 and wrong <= right // 200, (right, wrong)
 
 
 def test_a_long_song_is_quick():

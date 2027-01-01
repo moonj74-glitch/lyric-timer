@@ -83,6 +83,24 @@ def _fit(lines: list[list[str]], heard: list[str]) -> tuple[list[dict], set]:
     return found, unsure
 
 
+def _sung_again(line: list[str], heard: list[str], free: set, low: int, high: int) -> bool:
+    """Was this line also heard, well or badly, among the words between low and high that no line has used? Then the
+    singer sang it more often than the sheet says, and nothing tells which of them the sheet means."""
+    for first in range(low, high):
+        if first not in free:
+            continue
+        found, index = 0.0, 0
+        for j in range(first, min(high, first + len(line) + 2)):
+            if j not in free:
+                break
+            near = next((i for i in range(index, min(len(line), index + 3)) if likeness(line[i], heard[j])), None)
+            if near is not None:
+                found, index = found + likeness(line[near], heard[j]) / SAME, near + 1
+        if found >= max(1.5, ENOUGH * len(line)):
+            return True
+    return False
+
+
 def _together(tokens, hits: dict) -> dict:
     """The words of a line that stand together. One word of it, heard long before or after, is a stray."""
     groups, last = [], None
@@ -163,6 +181,17 @@ def align_song(lyric_lines: list[str], segments: list[dict], flag_below: float =
     unsure = {sung[k] for k in unsure}
     taken = {j for hits in found for j in hits.values()}
     free = set(range(len(tokens))) - taken
+    # Look between the nearest lines that are certain. A line that stops being certain widens the search for the others.
+    more = True
+    while more:
+        more = False
+        certain = [k for k in sung if places[k] and k not in unsure]
+        for n, k in enumerate(certain):
+            low = max(places[certain[n - 1]].values()) + 1 if n else 0
+            high = min(places[certain[n + 1]].values()) if n + 1 < len(certain) else len(tokens)
+            if _sung_again(norms[k], heard, free, low, high):
+                unsure.add(k)
+                more = True
 
     pairs, rows = [], []
     previous_start = previous_end = newest = None
