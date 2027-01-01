@@ -30,7 +30,7 @@ that package's README.
 ```
 lyric-timer --audio 'C:\...\Song.wav' --lyrics 'C:\...\Song.txt' --output 'C:\...\Song.lrc'
 lyric-timer --audio 'C:\...\Song.wav' --lyrics 'C:\...\Song.txt' --output 'C:\...\Song.lrc' --run
-lyric-timer ... --run --words --stem 'C:\...\Song vocal.wav' --json
+lyric-timer ... --run --stem 'C:\...\Song vocal.wav' --json
 ```
 
 The first command is preview: no model run and no files written. The second writes
@@ -54,6 +54,8 @@ sidecar must not exist.
   heard wrong, a line can get the time of the other singing with no flag. In made-up songs like that it was about 1
   line in 200 to 1 in 60, and about 1 in 30 when a quarter of all words were wrong. Write a repeated chorus out on the
   sheet, or check those lines by ear. In songs sung as written it was none to 1 in 600.
+- A first word that lasts longer than 1.5 seconds is flagged (`first_word_very_long`): a pause before the line is often
+  counted as part of it, and then the time is too early.
 - `heard_share` in the sidecar says how much of each line was heard.
 - `--window` is still accepted so that older commands run, but does nothing. The older line-by-line matcher stays
   in the package as `align_ordered()` for code that uses it.
@@ -61,9 +63,12 @@ sidecar must not exist.
 ### Outputs
 
 - Lines without a time get **no LRC row and no made-up timestamp**. Blank or punctuation-only lines are `skipped`.
-- `--words` requests Whisper word timestamps. A matched span uses `timing_basis:
-  "word"` only when every token has measured word timing; otherwise it explicitly uses
-  `"segment"` timing. Requesting `--words` does not prove word data exists or is right.
+- Every word is timed (`--words`, on since January 1, 2027). Measured that day on Jason's PC against the caption files
+  of three of his songs: 161 of 165 timed lines were within 1.5 seconds, 137 within half a second, and 2 were further
+  off without a flag. With `--no-words` only 107 of 169 were within 1.5 seconds, so every line it times is flagged
+  (`no_word_timing`). Captions show when words appear, not the exact moment they are sung.
+- A matched span uses `timing_basis: "word"` only when every token has measured word timing; otherwise it explicitly
+  uses `"segment"` timing. Asking for word timing does not prove word data exists or is right.
 - One-word lines are always flagged and their confidence is capped at `0.33`. A line that begins in the middle of
   a segment gets the segment's start, which is early, and is flagged (`starts_mid_segment`). Backwards timestamps
   are rejected, not clamped. Word/segment text mismatches are flagged. LRC formatting rounds total centiseconds

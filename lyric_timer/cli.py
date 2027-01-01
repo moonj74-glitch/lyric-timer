@@ -121,7 +121,8 @@ def main(argv=None) -> int:
     p.add_argument("--run", action="store_true")
     p.add_argument("--json", action="store_true", help="emit one machine-readable JSON object")
     p.add_argument("--stem", help="transcribe this vocal-stem file instead of the full mix")
-    p.add_argument("--words", action="store_true", help="request Whisper word-level timestamps (slower)")
+    p.add_argument("--words", action=argparse.BooleanOptionalAction, default=True,
+                   help="time every word. On unless --no-words, which is a little faster and often wrong by seconds")
     p.add_argument("--window", type=int, default=None,
                    help="no longer used: the whole song is matched at once. Still accepted, so older commands run")
     a = p.parse_args(argv)

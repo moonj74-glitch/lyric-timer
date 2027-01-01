@@ -35,7 +35,15 @@ def test_a_chorus_is_timed_every_time_it_is_sung(words):
     for song in ([HOOK] * 4, [ONE, HOOK, TWO, HOOK, THREE, HOOK, HOOK]):
         _, rows = align_song(song, heard(song, words))
         assert [r["start"] for r in rows] == [i * 5.0 for i in range(len(song))]
-        assert not any(r["flagged"] for r in rows)
+        assert all(r["reasons"] == ([] if words else ["no_word_timing"]) for r in rows)
+
+
+def test_a_first_word_that_lasts_very_long_is_flagged():
+    """A pause before a line is often counted as part of its first word, and then the time is seconds too early."""
+    line = at(10, ONE)
+    line["words"][0]["start"] = line["start"] = 7.0
+    row = align_song([ONE], [line])[1][0]
+    assert row["start"] == 7.0 and row["reasons"] == ["first_word_very_long"] and row["flagged"]
 
 
 def test_hooks_inside_one_segment_use_their_own_words():

@@ -13,6 +13,7 @@ from .align import _flatten_transcript, _time, comparison_words, lrc_stamp
 
 SAME, NEAR, SKIP = 2.0, 1.0, 0.5
 ENOUGH = 0.5     # a line with fewer of its words heard gets no time
+LONG = 1.5       # seconds; a first word this long may really start later
 CLEAR = 2 / 3    # and one with fewer than this is flagged
 MARGIN = 2.4     # another place that is worse by less than about one word is as good
 PAUSE = 2.0      # seconds: a longer silence inside a line may mean that a stray word was taken for part of it
@@ -147,13 +148,14 @@ def _sung_time(tokens, segments, hits: dict, free: set, newest):
         if span[0]["part"]:
             bad = bad or "partial_word"
         if bad is None:
+            if span[0]["end"] - span[0]["start"] > LONG:  # often a pause before the line, counted as part of its first word
+                reasons.append("first_word_very_long")
             return span[0]["start"], span[-1]["end"], "word", reasons
         reasons.append(bad)
         basis = "segment_fallback"
     else:
         basis = "segment_fallback" if any(t["token_source"] == "words" for t in span) else "segment"
-        if basis == "segment_fallback":
-            reasons.append("word_timing_invalid")
+        reasons.append("word_timing_invalid" if basis == "segment_fallback" else "no_word_timing")
     if span[0]["token_index"] > 0:
         reasons.append("starts_mid_segment")  # the time is the segment's start, so it is early
     return _time(first_segment.get("start")), _time(last_segment.get("end")), basis, reasons

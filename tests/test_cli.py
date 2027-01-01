@@ -74,7 +74,7 @@ def test_non_json_print_handles_unmatched_without_formatting_none(inputs, capsys
     monkeypatch.setattr(cli, "transcribe",
                         lambda a, t, word_timestamps=False: [{"start": 0, "end": 1, "text": "different"}])
     assert cli.main(["--audio", str(audio), "--lyrics", str(lyrics),
-                     "--output", str(out), "--run"]) == 0
+                     "--output", str(out), "--run", "--no-words"]) == 0
     printed = capsys.readouterr().out
     assert "unmatched: not_heard" in printed
     assert out.read_text(encoding="utf-8") == ""
@@ -136,3 +136,14 @@ def test_the_preview_reads_an_older_lyrics_file(inputs, capsys):
     lyrics.write_text("I don\u2019t know\nline two\n", encoding="cp1252")
     assert cli.main(["--audio", str(audio), "--lyrics", str(lyrics), "--output", str(out)]) == 0
     assert json.loads(capsys.readouterr().out)["lyric_lines"] == 2
+
+
+@pytest.mark.parametrize("more, asked", [([], True), (["--words"], True), (["--no-words"], False)])
+def test_every_word_is_timed_unless_told_not_to(inputs, monkeypatch, tmp_path, more, asked):
+    """Without word timing, real songs came out wrong by up to 19 seconds (Claude Code PC seat, 2027-01-01)."""
+    audio, lyrics, out = inputs
+    seen = []
+    monkeypatch.setattr(cli.t, "MODEL", tmp_path)
+    monkeypatch.setattr(cli, "transcribe", lambda a, t, word_timestamps=False: seen.append(word_timestamps) or [])
+    cli.main(["--audio", str(audio), "--lyrics", str(lyrics), "--output", str(out), "--run", *more])
+    assert seen == [asked]
