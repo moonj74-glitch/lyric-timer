@@ -17,6 +17,9 @@ LONG = 1.5       # seconds; a first word this long may really start later
 CLEAR = 2 / 3    # and one with fewer than this is flagged
 MARGIN = 2.4     # another place that is worse by less than about one word is as good
 PAUSE = 2.0      # seconds: a longer silence inside a line may mean that a stray word was taken for part of it
+NUMBERS = {word: str(n) for n, word in enumerate(
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen "
+    "eighteen nineteen twenty".split())}   # one may be on the sheet and the other in what was heard
 BACK = 0.6       # seconds: an unclear word this close before the first clear one belongs to the line
 
 
@@ -115,6 +118,24 @@ def _together(tokens, hits: dict) -> dict:
     return max(groups, key=len)
 
 
+def _first_word_doubts(k: int, sung: list[int], norms, heard, tokens, places: dict, free: set) -> list[str]:
+    """Reasons why the first word found for line k may not be where the line starts."""
+    line, hits, doubts = norms[k], places[k], []
+    index, place = min(hits.items())
+    earlier = [q for q in sung if q < k]
+    if index == 0 and earlier:
+        before = earlier[-1]
+        if len(norms[before]) - 1 not in places[before] and likeness(norms[before][-1], heard[place]):
+            doubts.append("first_word_may_end_the_line_before")
+    if place - 1 in free and any(likeness(word, heard[place - 1]) for word in line):
+        a, b = tokens[place - 1], tokens[place]
+        if not (a["measured_timer"] and b["measured_timer"]) or b["start"] - a["end"] <= BACK:
+            doubts.append("one_of_its_words_just_before")
+    if 1 in hits and index == 0 and hits[1] - place > 2:
+        doubts.append("other_words_after_the_first")
+    return doubts
+
+
 def _sung_time(tokens, segments, hits: dict, free: set, newest):
     """(start, end, how it was measured, what to look at) for one line."""
     reasons = []
@@ -165,8 +186,8 @@ def align_song(lyric_lines: list[str], segments: list[dict], flag_below: float =
     """Returns (pairs, rows) like align_ordered: only matched lines get a time, and every input line has a row."""
     warnings = [] if warnings is None else warnings
     tokens = _flatten_transcript(segments, warnings)
-    heard = [t["norm"] for t in tokens]
-    norms = [comparison_words(line) for line in lyric_lines]
+    heard = [NUMBERS.get(t["norm"], t["norm"]) for t in tokens]
+    norms = [[NUMBERS.get(word, word) for word in comparison_words(line)] for line in lyric_lines]
 
     # A line that was hardly heard, such as a credit, must not take words from the lines around it. A line that was
     # not heard at all stays in: if it could just as well be the one that was heard, neither of them is certain.
@@ -233,6 +254,7 @@ def align_song(lyric_lines: list[str], segments: list[dict], flag_below: float =
             row["reasons"] = ["more_than_one_place"]
             continue
         start, end, basis, reasons = _sung_time(tokens, segments, hits, free, newest)
+        reasons += _first_word_doubts(k, sung, norms, heard, tokens, places, free)
         if k in strayed:
             reasons.append("pause_inside_the_line")
         if start is None or end is None or start < 0 or end < start:

@@ -50,6 +50,10 @@ sidecar must not exist.
   counts; if it was not heard at all, the line is flagged (`first_word_not_heard`) because its time may be late.
 - Also flagged: fewer than two thirds of the words heard (`some_words_not_heard`), a stray word of the line far
   from the others (`pause_inside_the_line`), one-word lines, and every doubt about the timing itself.
+- A doubt about the first word is flagged too: it could be the last word of the line before
+  (`first_word_may_end_the_line_before`), another word of the line was heard just before it
+  (`one_of_its_words_just_before`), or two or more other words came after it (`other_words_after_the_first`).
+- "7" on the sheet and "seven" in what was heard count as the same word (zero to twenty).
 - **Not perfect yet.** When the singer repeats a chorus that is not on the sheet again **and** some of its words are
   heard wrong, a line can get the time of the other singing with no flag. In made-up songs like that it was about 1
   line in 200 to 1 in 60, and about 1 in 30 when a quarter of all words were wrong. Write a repeated chorus out on the

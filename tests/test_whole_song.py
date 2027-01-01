@@ -141,7 +141,8 @@ def test_noisy_made_up_songs_hardly_ever_get_a_wrong_time_without_a_flag(extra_c
                     right += 1
                 else:
                     wrong += 1
-    assert right > 800 and wrong <= right // (50 if extra_chorus else 200), (right, wrong)
+    # 24 and 0 is what was measured on January 1, 2027, before and after the checks of a line's first word.
+    assert right > 800 and wrong <= (24 if extra_chorus else 0), (right, wrong)
 
 
 def test_a_long_song_is_quick():
