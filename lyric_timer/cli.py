@@ -17,14 +17,19 @@ from pathlib import Path
 
 import transcriber as t  # installed shared dependency: paths, audio, model location
 
-from .align import align_ordered, lrc_stamp, to_lrc
+from .align import lrc_stamp, to_lrc
+from .whole_song import align_song
 
 CONFIDENCE_SCHEMA = "lyric-timer/confidence-v1"
 FLAG_BELOW = 0.34
 
 
 def transcribe(audio: Path, threads: int, word_timestamps: bool = False) -> list[dict]:
-    from faster_whisper import WhisperModel
+    try:
+        from faster_whisper import WhisperModel
+    except ImportError:
+        t.fail(f"This Python ({sys.executable}) does not have the speech library faster-whisper. "
+               "Start Lyric Timer with the Python that Local Tape Transcriber uses.")
     model = WhisperModel(str(t.MODEL), device="cpu", compute_type="int8",
                          cpu_threads=threads, num_workers=1, local_files_only=True)
     signal = t.read_audio(audio, 0, t.probe(audio))
@@ -66,7 +71,7 @@ def _json_line(row: dict) -> dict:
 
 
 def _write_outputs(output: Path, sidecar: Path, pairs, rows, *, source: Path,
-                   words_requested: bool, window: int | None, warnings: list):
+                   words_requested: bool, warnings: list):
     lrc_text = to_lrc(pairs)
     matched = [r for r in rows if r["status"] == "matched"]
     unmatched = [r for r in rows if r["status"] == "unmatched"]
@@ -77,7 +82,7 @@ def _write_outputs(output: Path, sidecar: Path, pairs, rows, *, source: Path,
         "lrc": str(output),
         "source": str(source),
         "word_timestamps_requested": words_requested,
-        "window": window,
+        "matching": "whole song",
         "flag_below": FLAG_BELOW,
         "transcript_warnings": warnings,
         "summary": {"input_lines": len(rows), "timed_lines": len(matched),
@@ -118,8 +123,7 @@ def main(argv=None) -> int:
     p.add_argument("--stem", help="transcribe this vocal-stem file instead of the full mix")
     p.add_argument("--words", action="store_true", help="request Whisper word-level timestamps (slower)")
     p.add_argument("--window", type=int, default=None,
-                   help="never look further ahead than this many transcript segments (minimum 1). Without it, "
-                        "a line that the whole song settles is also found after a long instrumental, and flagged")
+                   help="no longer used: the whole song is matched at once. Still accepted, so older commands run")
     a = p.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):  # a letter this window cannot show must not stop a finished run
         sys.stdout.reconfigure(errors="backslashreplace")
@@ -147,8 +151,7 @@ def main(argv=None) -> int:
         t.fail(f"Local speech model is missing: {t.MODEL}")
     segments = transcribe(source, a.threads, word_timestamps=a.words)
     warnings = []
-    pairs, report = align_ordered(lines, segments, window=a.window,
-                                  flag_below=FLAG_BELOW, warnings=warnings)
+    pairs, report = align_song(lines, segments, flag_below=FLAG_BELOW, warnings=warnings)
     for path, revision in watched.items():
         if _revision(path) != revision:
             raise ValueError(f"Input changed during transcription: {path}. No output written.")
@@ -164,8 +167,7 @@ def main(argv=None) -> int:
             print(f"STOPPED: {reason}", file=sys.stderr)
         return 1
     _write_outputs(output, sidecar, pairs, report, source=source,
-                                  words_requested=a.words, window=a.window,
-                                  warnings=warnings)
+                                  words_requested=a.words, warnings=warnings)
     doubtful = [r for r in report if r["flagged"]]
     unmatched = [r for r in report if r["status"] == "unmatched"]
     skipped = [r for r in report if r["status"] == "skipped"]

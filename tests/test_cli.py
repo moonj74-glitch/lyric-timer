@@ -76,7 +76,7 @@ def test_non_json_print_handles_unmatched_without_formatting_none(inputs, capsys
     assert cli.main(["--audio", str(audio), "--lyrics", str(lyrics),
                      "--output", str(out), "--run"]) == 0
     printed = capsys.readouterr().out
-    assert "unmatched: no_ordered_span_after_cursor" in printed
+    assert "unmatched: not_heard" in printed
     assert out.read_text(encoding="utf-8") == ""
     assert cli.confidence_path(out).exists()
 

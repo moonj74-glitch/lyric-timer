@@ -30,45 +30,43 @@ that package's README.
 ```
 lyric-timer --audio 'C:\...\Song.wav' --lyrics 'C:\...\Song.txt' --output 'C:\...\Song.lrc'
 lyric-timer --audio 'C:\...\Song.wav' --lyrics 'C:\...\Song.txt' --output 'C:\...\Song.lrc' --run
-lyric-timer ... --run --words --window 8 --stem 'C:\...\Song vocal.wav' --json
+lyric-timer ... --run --words --stem 'C:\...\Song vocal.wav' --json
 ```
 
 The first command is preview: no model run and no files written. The second writes
 a new `.lrc` plus sidecar. Paths must be absolute local paths on `C:\` outside OneDrive; the output and its
 sidecar must not exist.
 
-### Ordered alignment and outputs
+### How the lines are matched
 
-- The CLI uses ordered, normalized, contiguous word-span matching with a global word
-  cursor. It does not use unordered bag-of-words overlap. A later line cannot reuse
-  an already consumed final segment.
-- A line receives a timestamp when its words are found in only one place inside the window
-  (8 transcript segments from the word cursor). A line found in more than one place, such as
-  a chorus, is timed when the order of the whole song leaves it only one place: a hook sung
-  four times and heard four times gets four times. When nothing tells which repeat was
-  missed, it stays without a time.
-- After a long instrumental a line can lie outside that window. If the whole song leaves it
-  one place, it is timed there and flagged (`found_after_a_long_gap`). Giving `--window N`
-  (minimum `1`) switches that off: nothing further than `N` segments ahead is used.
-- Unmatched, ambiguous, out-of-window, exhausted, or invalid-timing lines receive **no
-  LRC row and no fabricated timestamp**. They do not consume the word cursor. Blank or
-  punctuation-only lines are marked `skipped` in the sidecar.
+- The whole lyric sheet is lined up with everything that was heard, in order, all at once. A word that was
+  heard a little differently still counts, so one misheard word does not lose a line.
+- A chorus is timed each time it is sung. Title, credits, "(Solo)" and other lines nobody sings get no time.
+- **No guessing.** When a line fits in two places about equally well, such as a hook sung four times and heard
+  three times, it gets no time (`more_than_one_place`). A line with fewer than half its words heard gets none
+  either (`few_of_its_words_heard`, or `not_heard`).
+- A line gets the time of its first word. If that word was heard as something else, the unclear word just before
+  counts; if it was not heard at all, the line is flagged (`first_word_not_heard`) because its time may be late.
+- Also flagged: fewer than two thirds of the words heard (`some_words_not_heard`), a stray word of the line far
+  from the others (`pause_inside_the_line`), one-word lines, and every doubt about the timing itself.
+- `heard_share` in the sidecar says how much of each line was heard.
+- `--window` is still accepted so that older commands run, but does nothing. The older line-by-line matcher stays
+  in the package as `align_ordered()` for code that uses it.
+
+### Outputs
+
+- Lines without a time get **no LRC row and no made-up timestamp**. Blank or punctuation-only lines are `skipped`.
 - `--words` requests Whisper word timestamps. A matched span uses `timing_basis:
   "word"` only when every token has measured word timing; otherwise it explicitly uses
   `"segment"` timing. Requesting `--words` does not prove word data exists or is right.
-- One-word matches are always flagged and their confidence is capped at `0.33`.
-  Repeated words that the order of the song does not settle receive no timestamp. A line that is sung again later but was
-  heard fewer times gets none either when other lines could be lost by a guess, and is
-  flagged when they could not (`repeat_may_be_a_later_one`). A later repeat that gets the time an earlier one
-  was not given is flagged too (`repeat_may_be_an_earlier_one`). A line that begins in the middle of a segment gets the
-  segment's start, which is early, and is flagged (`starts_mid_segment`). Backwards timestamps are rejected,
-  not clamped. Word/segment text mismatches are flagged. LRC formatting rounds total
-  centiseconds before splitting minutes/seconds, so `59.999` becomes `01:00.00`, never
-  invalid `00:60.00`.
+- One-word lines are always flagged and their confidence is capped at `0.33`. A line that begins in the middle of
+  a segment gets the segment's start, which is early, and is flagged (`starts_mid_segment`). Backwards timestamps
+  are rejected, not clamped. Word/segment text mismatches are flagged. LRC formatting rounds total centiseconds
+  before splitting minutes/seconds, so `59.999` becomes `01:00.00`, never invalid `00:60.00`.
 - Comparison normalization handles Unicode case/accents and canonicalizes apostrophes
   for matching (`ain't` / `aint`, `café` / `cafe`). The legacy public `words()` and
   `align()` / `align_verbose()` wrappers remain unchanged for compatibility; the CLI
-  deliberately uses the newer `align_ordered()` API.
+  uses `align_song()`.
 - `--stem 'C:\...\vocal.wav'` transcribes the supplied vocal stem instead of the full
   mix; `--audio` remains required and identifies the song.
 
