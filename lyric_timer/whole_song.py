@@ -17,9 +17,9 @@ LONG = 1.5       # seconds; a first word this long may really start later
 CLEAR = 2 / 3    # and one with fewer than this is flagged
 MARGIN = 2.4     # another place that is worse by less than about one word is as good
 PAUSE = 2.0      # seconds: a longer silence inside a line may mean that a stray word was taken for part of it
-NUMBERS = {word: str(n) for n, word in enumerate(
+NUMBERS = {str(n): word for n, word in enumerate(
     "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen "
-    "eighteen nineteen twenty".split())}   # one may be on the sheet and the other in what was heard
+    "eighteen nineteen twenty".split())}   # the sheet may say "seven" and the speech program "7"
 BACK = 0.6       # seconds: an unclear word this close before the first clear one belongs to the line
 
 
@@ -122,17 +122,35 @@ def _first_word_doubts(k: int, sung: list[int], norms, heard, tokens, places: di
     """Reasons why the first word found for line k may not be where the line starts."""
     line, hits, doubts = norms[k], places[k], []
     index, place = min(hits.items())
-    earlier = [q for q in sung if q < k]
-    if index == 0 and earlier:
-        before = earlier[-1]
-        if len(norms[before]) - 1 not in places[before] and likeness(norms[before][-1], heard[place]):
-            doubts.append("first_word_may_end_the_line_before")
-    if place - 1 in free and any(likeness(word, heard[place - 1]) for word in line):
-        a, b = tokens[place - 1], tokens[place]
-        if not (a["measured_timer"] and b["measured_timer"]) or b["start"] - a["end"] <= BACK:
+
+    def gap(a: int, b: int):  # seconds of silence between two heard words; None when they have no time of their own
+        one, two = tokens[a], tokens[b]
+        return two["start"] - one["end"] if one["measured_timer"] and two["measured_timer"] else None
+    after = sorted(hits.values())[1:2]
+    for before in reversed([q for q in sung if q < k] if index == 0 else []):
+        there, other = places[before], norms[before]
+        if len(other) - 1 not in there and likeness(other[-1], heard[place]):
+            away = gap(max(there.values()), place) if there else None
+            own = gap(place, after[0]) if after else None
+            if away is None or away <= max(PAUSE, own or 0):  # a word long after that line is not its end
+                doubts.append("first_word_may_end_the_line_before")
+                break
+        if there:
+            break
+        if len(other) < len(line) and all(likeness(x, y) for x, y in zip(other, heard[place:place + len(other)])):
+            doubts.append("first_words_may_be_the_line_before")  # which was not heard, and is how this one begins
+            break
+    if place - 1 in free:
+        alike = [n for n, word in enumerate(line) if likeness(word, heard[place - 1])]
+        quiet = gap(place - 1, place)
+        if any(n == 0 or n not in hits for n in alike) and (quiet is None or quiet <= PAUSE):
             doubts.append("one_of_its_words_just_before")
-    if 1 in hits and index == 0 and hits[1] - place > 2:
-        doubts.append("other_words_after_the_first")
+    if index == 0 and after:
+        between = range(place + 1, after[0])
+        extra = len(between) - (min(n for n in hits if n) - 1)
+        rest = gap(place, place + 1)
+        if any(likeness(line[0], heard[j]) for j in between) or extra > 1 and (rest is None or rest > BACK):
+            doubts.append("other_words_after_the_first")
     return doubts
 
 
