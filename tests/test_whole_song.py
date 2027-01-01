@@ -166,3 +166,11 @@ def test_the_wrong_python_is_told_in_a_sentence(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, "faster_whisper", None)
     with pytest.raises(ValueError, match="does not have the speech library"):
         cli.transcribe(tmp_path / "a.wav", 2)
+
+
+def test_each_heard_word_keeps_its_own_time():
+    sound = [at(10, ONE)]
+    sound[0]["words"][1]["word"] = "qqqq"
+    row = align_song([ONE, "never sung at all"], sound)[1]
+    assert row[0]["word_starts"] == [None if n == 1 else round(w["start"], 3) for n, w in enumerate(sound[0]["words"])]
+    assert row[1]["word_starts"] == []

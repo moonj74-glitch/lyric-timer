@@ -209,7 +209,8 @@ def align_song(lyric_lines: list[str], segments: list[dict], flag_below: float =
         text, line = raw.strip(), norms[k]
         row = {"line_index": k, "line": text, "text": text, "status": "unmatched", "start": None, "end": None,
                "stamp": None, "segment_span": None, "word_span": None, "timing_basis": None, "score": 0.0,
-               "flagged": True, "reasons": [], "heard_share": 0.0}
+               "flagged": True, "reasons": [], "heard_share": 0.0,
+               "word_starts": []}
         rows.append(row)
         if not line:
             row.update(status="skipped", flagged=False, reasons=["no_comparison_tokens" if text else "blank_line"])
@@ -257,6 +258,8 @@ def align_song(lyric_lines: list[str], segments: list[dict], flag_below: float =
         row.update(status="matched", start=round(start, 3), end=round(end, 3), stamp=lrc_stamp(start), score=round(score, 3),
                    segment_span=[tokens[low]["segment_index"], tokens[high]["segment_index"]], word_span=[low, high + 1],
                    timing_basis=basis, flagged=score < flag_below or bool(reasons), reasons=reasons)
+        if basis == "word":  # one for each word of the line; None for a word that was not heard. For chords over words.
+            row["word_starts"] = [round(tokens[hits[n]]["start"], 3) if n in hits else None for n in range(len(line))]
         pairs.append((start, text))
         previous_start, previous_end = start, end
         if basis == "word":
