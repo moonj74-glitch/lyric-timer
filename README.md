@@ -42,9 +42,14 @@ sidecar must not exist.
 - The CLI uses ordered, normalized, contiguous word-span matching with a global word
   cursor. It does not use unordered bag-of-words overlap. A later line cannot reuse
   an already consumed final segment.
-- Only a unique ordered span inside `--window N` receives a timestamp. `N` is still
-  measured in transcript segments (default `8`, minimum `1`), relative to the segment
-  containing the word cursor; the whole candidate span must fit inside that window.
+- A line receives a timestamp when its words are found in only one place inside the window
+  (8 transcript segments from the word cursor). A line found in more than one place, such as
+  a chorus, is timed when the order of the whole song leaves it only one place: a hook sung
+  four times and heard four times gets four times. When nothing tells which repeat was
+  missed, it stays without a time.
+- After a long instrumental a line can lie outside that window. If the whole song leaves it
+  one place, it is timed there and flagged (`found_after_a_long_gap`). Giving `--window N`
+  (minimum `1`) switches that off: nothing further than `N` segments ahead is used.
 - Unmatched, ambiguous, out-of-window, exhausted, or invalid-timing lines receive **no
   LRC row and no fabricated timestamp**. They do not consume the word cursor. Blank or
   punctuation-only lines are marked `skipped` in the sidecar.
@@ -52,7 +57,7 @@ sidecar must not exist.
   "word"` only when every token has measured word timing; otherwise it explicitly uses
   `"segment"` timing. Requesting `--words` does not prove word data exists or is right.
 - One-word matches are always flagged and their confidence is capped at `0.33`.
-  Ambiguous repeated words receive no timestamp. A line that is sung again later but was
+  Repeated words that the order of the song does not settle receive no timestamp. A line that is sung again later but was
   heard fewer times gets none either when other lines could be lost by a guess, and is
   flagged when they could not (`repeat_may_be_a_later_one`). A later repeat that gets the time an earlier one
   was not given is flagged too (`repeat_may_be_an_earlier_one`). A line that begins in the middle of a segment gets the

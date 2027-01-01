@@ -222,16 +222,67 @@ def _lines_at_risk(coming: list[list[str]], tokens: list[dict], word_cursor: int
     return any(before) or not any(_times_heard(tokens, line, after) >= coming.count(line) for line in between)
 
 
-def align_ordered(lyric_lines: list[str], segments: list[dict], window: int = 8,
+def _settled_places(lines: list[list[str]], tokens: list[dict]) -> dict:
+    """Where the order of the whole song leaves a line only one possible place.
+
+    Looks at every way to lay the lines, in order, over the words that were heard, and keeps the ways that
+    account for the most words. A line is settled when all of those ways put it in the same place. A chorus
+    sung four times and heard four times is settled; one heard three times with nothing to tell which is not.
+    Returns {line index: (first token, end token)}.
+    """
+    heard = [token["norm"] for token in tokens]
+    size, count = len(heard), len(lines)
+    places = []
+    for line in lines:
+        n = len(line)
+        places.append([j for j in range(size - n + 1) if heard[j:j + n] == line] if n else [])
+    # before[i][p]: most words the first i lines explain within the first p heard words.
+    before = [[0] * (size + 1)]
+    for i, line in enumerate(lines):
+        row, n, here = before[-1][:], len(line), set(places[i])
+        for p in range(1, size + 1):
+            row[p] = max(row[p], row[p - 1])
+            if p - n in here:
+                row[p] = max(row[p], before[-1][p - n] + n)
+        before.append(row)
+    # after[i][p]: most words the lines from i on explain from heard word p to the end.
+    after = [[0] * (size + 1) for _ in range(count + 1)]
+    for i in range(count - 1, -1, -1):
+        row, n, here = after[i + 1][:], len(lines[i]), set(places[i])
+        for p in range(size - 1, -1, -1):
+            row[p] = max(row[p], row[p + 1])
+            if p in here:
+                row[p] = max(row[p], n + after[i + 1][p + n])
+        after[i] = row
+    best = before[count][size]
+    settled = {}
+    for i, line in enumerate(lines):
+        n = len(line)
+        fits = [j for j in places[i] if before[i][j] + n + after[i + 1][j + n] == best]
+        left_out = any(before[i][p] + after[i + 1][p] == best for p in range(size + 1))
+        if len(fits) == 1 and not left_out:
+            settled[i] = (fits[0], fits[0] + n)
+    return settled
+
+
+DEFAULT_WINDOW = 8
+
+
+def align_ordered(lyric_lines: list[str], segments: list[dict], window: int | None = DEFAULT_WINDOW,
                   flag_below: float = 0.34, warnings: list = None):
     """Align exact ordered word spans with a non-decreasing global word cursor.
 
     Returns `(matched_pairs, rows)`. Only matched pairs receive LRC timestamps.
     Rows cover every input line, including unmatched and skipped lines. Ambiguous
     or unmatched lines never consume transcript words. A line sung more often than
-    it was heard is not matched past other words, because it may be a later repeat. `window` remains measured
-    in transcript segments, relative to the segment containing the word cursor.
+    it was heard is not matched past other words, because it may be a later repeat. A line heard in more than
+    one place is matched only when the order of the whole song leaves it one place. `window` remains measured
+    in transcript segments, relative to the segment containing the word cursor. With `window=None` the usual
+    window applies, but a line the whole song settles is also found beyond it, and flagged.
     """
+    beyond_window = window is None
+    if beyond_window:
+        window = DEFAULT_WINDOW
     if window < 1:
         raise ValueError("window must be at least 1 segment")
     if warnings is None:
@@ -240,6 +291,7 @@ def align_ordered(lyric_lines: list[str], segments: list[dict], window: int = 8,
     pairs = []
     rows = []
     word_cursor = 0
+    settled = _settled_places([comparison_words(raw) for raw in lyric_lines], tokens)
     refused = set()     # spans an earlier repeat was not given
     previous_start = previous_end = None
     last_word_start = None
@@ -286,6 +338,15 @@ def align_ordered(lyric_lines: list[str], segments: list[dict], window: int = 8,
             if [token["norm"] for token in tokens[j:e]] == lyric_norms:
                 candidates.append((j, e))
 
+        place = settled.get(line_index)
+        by_order = False
+        far = False
+        if place is not None and place[0] >= word_cursor:
+            if len(candidates) > 1 and place in candidates:
+                candidates, by_order = [place], True
+            elif not candidates and outside_window and beyond_window:
+                candidates, by_order, far = [place], True, True
+
         if not candidates:
             reason = "outside_window" if outside_window else "no_ordered_span_after_cursor"
             rows.append(base_row(line_index, raw, "unmatched", cursor_before, [reason]))
@@ -312,7 +373,7 @@ def align_ordered(lyric_lines: list[str], segments: list[dict], window: int = 8,
         # Words were passed over to get here. If this line is sung again later and was not heard
         # every time, the one we found may be the later one. Taking it could lose the lines between.
         maybe_later = False
-        if j > word_cursor:
+        if j > word_cursor and not by_order:
             coming = [norms for norms in map(comparison_words, lyric_lines[line_index:]) if norms]
             heard = _times_heard(tokens, lyric_norms, word_cursor)
             maybe_later = coming.count(lyric_norms) > heard
@@ -372,6 +433,8 @@ def align_ordered(lyric_lines: list[str], segments: list[dict], window: int = 8,
             continue
 
         reasons = list(word_span_reasons)
+        if far:
+            reasons.append("found_after_a_long_gap")
         if timing_basis != "word" and span[0]["token_index"] > 0:
             reasons.append("starts_mid_segment")  # the time is the segment's start, so it is early
         score = 1.0 if timing_basis == "word" else 0.5

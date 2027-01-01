@@ -66,7 +66,7 @@ def _json_line(row: dict) -> dict:
 
 
 def _write_outputs(output: Path, sidecar: Path, pairs, rows, *, source: Path,
-                   words_requested: bool, window: int, warnings: list):
+                   words_requested: bool, window: int | None, warnings: list):
     lrc_text = to_lrc(pairs)
     matched = [r for r in rows if r["status"] == "matched"]
     unmatched = [r for r in rows if r["status"] == "unmatched"]
@@ -117,12 +117,13 @@ def main(argv=None) -> int:
     p.add_argument("--json", action="store_true", help="emit one machine-readable JSON object")
     p.add_argument("--stem", help="transcribe this vocal-stem file instead of the full mix")
     p.add_argument("--words", action="store_true", help="request Whisper word-level timestamps (slower)")
-    p.add_argument("--window", type=int, default=8,
-                   help="matching window in transcript segments (default 8; minimum 1)")
+    p.add_argument("--window", type=int, default=None,
+                   help="never look further ahead than this many transcript segments (minimum 1). Without it, "
+                        "a line that the whole song settles is also found after a long instrumental, and flagged")
     a = p.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):  # a letter this window cannot show must not stop a finished run
         sys.stdout.reconfigure(errors="backslashreplace")
-    if a.window < 1:
+    if a.window is not None and a.window < 1:
         t.fail("--window must be at least 1 transcript segment")
 
     audio = t.approved(a.audio, exists=True)
