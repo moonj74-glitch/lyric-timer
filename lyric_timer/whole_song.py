@@ -177,18 +177,26 @@ def align_song(lyric_lines: list[str], segments: list[dict], flag_below: float =
             break
         thin.update(weak)
         sung = [k for k in sung if k not in weak]
-    places = dict(zip(sung, found))
+    strayed = {k for k, hits in zip(sung, found) if hits and len(_together(tokens, hits)) < len(hits)}
+    places = {k: _together(tokens, hits) if hits else hits for k, hits in zip(sung, found)}
     unsure = {sung[k] for k in unsure}
-    taken = {j for hits in found for j in hits.values()}
+    taken = {j for hits in places.values() for j in hits.values()}
     free = set(range(len(tokens))) - taken
-    # Look between the nearest lines that are certain. A line that stops being certain widens the search for the others.
+    # Was a line sung more often than the sheet has it? Look between the nearest certain lines of other verses: a whole
+    # chorus is repeated together. Without empty lines between the verses, look between the nearest certain lines.
+    verse, number = [], 0
+    for line in norms:
+        number += not line
+        verse.append(number)
+    if len({verse[k] for k in sung if places[k]}) < 2:
+        verse = list(range(len(norms)))
     more = True
     while more:
         more = False
         certain = [k for k in sung if places[k] and k not in unsure]
-        for n, k in enumerate(certain):
-            low = max(places[certain[n - 1]].values()) + 1 if n else 0
-            high = min(places[certain[n + 1]].values()) if n + 1 < len(certain) else len(tokens)
+        for k in certain:
+            low = max((max(places[c].values()) + 1 for c in certain if c < k and verse[c] != verse[k]), default=0)
+            high = min((min(places[c].values()) for c in certain if c > k and verse[c] != verse[k]), default=len(tokens))
             if _sung_again(norms[k], heard, free, low, high):
                 unsure.add(k)
                 more = True
@@ -214,7 +222,6 @@ def align_song(lyric_lines: list[str], segments: list[dict], flag_below: float =
         if not hits:
             row["reasons"] = ["not_heard"]
             continue
-        whole, hits = hits, _together(tokens, hits)
         share = row["heard_share"] = round(len(hits) / len(line), 3)
         if share < ENOUGH:
             row["reasons"] = ["few_of_its_words_heard"]
@@ -223,7 +230,7 @@ def align_song(lyric_lines: list[str], segments: list[dict], flag_below: float =
             row["reasons"] = ["more_than_one_place"]
             continue
         start, end, basis, reasons = _sung_time(tokens, segments, hits, free, newest)
-        if len(hits) < len(whole):
+        if k in strayed:
             reasons.append("pause_inside_the_line")
         if start is None or end is None or start < 0 or end < start:
             row["reasons"] = ["invalid_timing"]
