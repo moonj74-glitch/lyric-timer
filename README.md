@@ -121,3 +121,9 @@ contractions/accents, backwards timing, source mismatches, null stamps, complete
 sidecars, preflight, and partial-write reporting.
 
 — Vibe Computer Code
+
+## A vocal stem that begins later than the song
+
+With `--stem`, the program compares the stem with the song given in `--audio` and finds where the stem begins. If a
+program cut the silence off the front, every time is moved to the song's own clock and the run says by how much. If the
+two fit nowhere clearly and their lengths differ by more than half a second, every line is marked for checking by ear.

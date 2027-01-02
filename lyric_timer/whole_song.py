@@ -90,9 +90,17 @@ def _fit(lines: list[list[str]], heard: list[str]) -> tuple[list[dict], set]:
 def _sung_again(line: list[str], heard: list[str], free: set, low: int, high: int) -> bool:
     """Was this line also heard, well or badly, among the words between low and high that no line has used? Then the
     singer sang it more often than the sheet says, and nothing tells which of them the sheet means."""
+    letters = "".join(line) if len(line) > 1 else ""
     for first in range(low, high):
         if first not in free:
             continue
+        run = ""  # the speech program may write two sung words as one
+        for j in range(first, min(high, first + len(line) + 2)):
+            if len(letters) < 5 or j not in free or len(run) > 1.3 * len(letters):
+                break
+            run += heard[j]
+            if SequenceMatcher(None, letters, run).ratio() >= 0.85:
+                return True
         found, index = 0.0, 0
         for j in range(first, min(high, first + len(line) + 2)):
             if j not in free:
@@ -145,6 +153,14 @@ def _first_word_doubts(k: int, sung: list[int], norms, heard, tokens, places: di
         quiet = gap(place - 1, place)
         if any(n == 0 or n not in hits for n in alike) and (quiet is None or quiet <= PAUSE):
             doubts.append("one_of_its_words_just_before")
+    if index == 0:  # the singer starts, someone calls something in between, and the line follows: where did it begin?
+        for back in range(place - 2, max(place - 7, -1), -1):
+            quiet = gap(back, back + 1)
+            if back + 1 not in free or back not in free or quiet is not None and quiet > PAUSE:
+                break
+            if likeness(line[0], heard[back]):
+                doubts.append("its_first_word_earlier_as_well")
+                break
     if index == 0 and after:
         between = range(place + 1, after[0])
         extra = len(between) - (min(n for n in hits if n) - 1)
@@ -241,6 +257,19 @@ def align_song(lyric_lines: list[str], segments: list[dict], flag_below: float =
             if _sung_again(norms[k], heard, free, low, high):
                 unsure.add(k)
                 more = True
+
+    # A line that was left with few words because the next or the last one took the rest: if it was sung whole, those
+    # words are its own, and the other line was sung differently or not at all.
+    for k in thin:
+        for other in (max((c for c in sung if c < k and places[c]), default=None),
+                      min((c for c in sung if c > k and places[c]), default=None)):
+            if other is None:
+                continue
+            low, high = min(places[other].values()), max(places[other].values()) + 1
+            near = set(range(max(0, low - len(norms[k])), min(len(tokens), high + len(norms[k])))) - (taken - set(places[other].values()))
+            best = max(sum(j in near and likeness(word, heard[j]) > 0 for j, word in enumerate(norms[k], first)) for first in near)
+            if best >= CLEAR * len(norms[k]) and best > 1:
+                unsure.add(other)
 
     pairs, rows = [], []
     previous_start = previous_end = newest = None

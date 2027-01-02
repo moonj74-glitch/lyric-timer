@@ -18,6 +18,7 @@ from pathlib import Path
 import transcriber as t  # installed shared dependency: paths, audio, model location
 
 from .align import lrc_stamp, to_lrc
+from .stem import place_in_song
 from .whole_song import align_song
 
 CONFIDENCE_SCHEMA = "lyric-timer/confidence-v1"
@@ -55,8 +56,14 @@ def read_lyrics(path: Path) -> list[str]:
         return raw.decode("utf-16").splitlines()
     try:
         return raw.decode("utf-8-sig").splitlines()
-    except UnicodeDecodeError:
-        return raw.decode("cp1252", errors="replace").splitlines()
+    except UnicodeDecodeError:  # an old file, or old lines pasted into a new one: judge every line by itself
+        lines = []
+        for line in raw.removeprefix(b"\xef\xbb\xbf").splitlines():
+            try:
+                lines.append(line.decode("utf-8"))
+            except UnicodeDecodeError:
+                lines.append(line.decode("cp1252", errors="replace"))
+        return lines
 
 
 def confidence_path(output: Path) -> Path:
@@ -152,7 +159,11 @@ def main(argv=None) -> int:
         t.fail(f"Local speech model is missing: {t.MODEL}")
     segments = transcribe(source, a.threads, word_timestamps=a.words)
     warnings = []
+    unplaced = place_in_song(audio, source, segments, warnings) if a.stem else False
     pairs, report = align_song(lines, segments, flag_below=FLAG_BELOW, warnings=warnings)
+    for r in report if unplaced else []:
+        if r["status"] == "matched":
+            r.update(flagged=True, reasons=r["reasons"] + ["stem_and_song_differ_in_length"])
     for path, revision in watched.items():
         if _revision(path) != revision:
             raise ValueError(f"Input changed during transcription: {path}. No output written.")
