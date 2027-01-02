@@ -160,7 +160,12 @@ def main(argv=None) -> int:
     segments = transcribe(source, a.threads, word_timestamps=a.words)
     warnings = []
     unplaced = place_in_song(audio, source, segments, warnings) if a.stem else False
-    pairs, report = align_song(lines, segments, flag_below=FLAG_BELOW, warnings=warnings)
+    try:
+        length = t.probe(audio)
+    except (OSError, ValueError):  # with a stem the song itself may be unreadable; that was told above
+        length = None
+    pairs, report = align_song(lines, segments, flag_below=FLAG_BELOW, warnings=warnings,
+                               length=length)
     for r in report if unplaced else []:
         if r["status"] == "matched":
             r.update(flagged=True, reasons=r["reasons"] + ["stem_and_song_differ_in_length"])
@@ -202,6 +207,8 @@ def main(argv=None) -> int:
         print(f"Wrote {output} ({len(pairs)} timed, {len(unmatched)} unmatched, "
               f"{len(skipped)} skipped). api_calls=0, local only.")
         print(f"Confidence sidecar: {sidecar}")
+        for warning in warnings:
+            print(f"Note: {warning}")
         if doubtful:
             print(f"Review lines ({len(doubtful)}) — listen and fix by hand:")
             for r in doubtful:

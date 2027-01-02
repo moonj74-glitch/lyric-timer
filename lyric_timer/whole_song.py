@@ -87,9 +87,9 @@ def _fit(lines: list[list[str]], heard: list[str]) -> tuple[list[dict], set]:
     return found, unsure
 
 
-def _sung_again(line: list[str], heard: list[str], free: set, low: int, high: int) -> bool:
+def _sung_again(line: list[str], heard: list[str], free: set, low: int, high: int, enough=ENOUGH) -> int | None:
     """Was this line also heard, well or badly, among the words between low and high that no line has used? Then the
-    singer sang it more often than the sheet says, and nothing tells which of them the sheet means."""
+    singer sang it more often than the sheet says, and nothing tells which of them the sheet means. Returns where."""
     letters = "".join(line) if len(line) > 1 else ""
     for first in range(low, high):
         if first not in free:
@@ -100,7 +100,7 @@ def _sung_again(line: list[str], heard: list[str], free: set, low: int, high: in
                 break
             run += heard[j]
             if SequenceMatcher(None, letters, run).ratio() >= 0.85:
-                return True
+                return first
         found, index = 0.0, 0
         for j in range(first, min(high, first + len(line) + 2)):
             if j not in free:
@@ -108,9 +108,9 @@ def _sung_again(line: list[str], heard: list[str], free: set, low: int, high: in
             near = next((i for i in range(index, min(len(line), index + 3)) if likeness(line[i], heard[j])), None)
             if near is not None:
                 found, index = found + likeness(line[near], heard[j]) / SAME, near + 1
-        if found >= max(1.5, ENOUGH * len(line)):
-            return True
-    return False
+        if found >= max(1.5, enough * len(line)):
+            return first
+    return None
 
 
 def _together(tokens, hits: dict) -> dict:
@@ -216,8 +216,10 @@ def _sung_time(tokens, segments, hits: dict, free: set, newest):
     return _time(first_segment.get("start")), _time(last_segment.get("end")), basis, reasons
 
 
-def align_song(lyric_lines: list[str], segments: list[dict], flag_below: float = 0.34, warnings: list = None):
-    """Returns (pairs, rows) like align_ordered: only matched lines get a time, and every input line has a row."""
+def align_song(lyric_lines: list[str], segments: list[dict], flag_below: float = 0.34, warnings: list = None,
+               length: float = None):
+    """Returns (pairs, rows) like align_ordered: only matched lines get a time, and every input line has a row.
+    length is how long the song lasts: the speech program sometimes hears words after its end."""
     warnings = [] if warnings is None else warnings
     tokens = _flatten_transcript(segments, warnings)
     heard = [NUMBERS.get(t["norm"], t["norm"]) for t in tokens]
@@ -254,7 +256,7 @@ def align_song(lyric_lines: list[str], segments: list[dict], flag_below: float =
         for k in certain:
             low = max((max(places[c].values()) + 1 for c in certain if c < k and verse[c] != verse[k]), default=0)
             high = min((min(places[c].values()) for c in certain if c > k and verse[c] != verse[k]), default=len(tokens))
-            if _sung_again(norms[k], heard, free, low, high):
+            if _sung_again(norms[k], heard, free, low, high) is not None:
                 unsure.add(k)
                 more = True
 
@@ -304,7 +306,7 @@ def align_song(lyric_lines: list[str], segments: list[dict], flag_below: float =
         reasons += _first_word_doubts(k, sung, norms, heard, tokens, places, free)
         if k in strayed:
             reasons.append("pause_inside_the_line")
-        if start is None or end is None or start < 0 or end < start:
+        if start is None or end is None or start < 0 or end < start or (length is not None and start >= length):
             row["reasons"] = ["invalid_timing"]
             continue
         if previous_start is not None and start < previous_start:
@@ -333,4 +335,20 @@ def align_song(lyric_lines: list[str], segments: list[dict], flag_below: float =
         previous_start, previous_end = start, end
         if basis == "word":
             newest = start
+
+    # The order of the sheet settles which singing a line means, but one it does not have gets no caption: say so.
+    # When the same words also stand on the sheet without a time, that line may be the one: its own mark tells enough.
+    extra, used = [], set(free)
+    untimed = " | ".join(["", *(" ".join(line) for row, line in zip(rows, norms) if row["status"] == "unmatched"), ""])
+    for row, line in zip(rows, norms):
+        if row["status"] != "matched" or len(line) < 3 or f" {' '.join(line)} " in untimed:
+            continue
+        place = 0
+        while (place := _sung_again(line, heard, used, place, len(tokens), CLEAR)) is not None:
+            at = _time(tokens[place]["start"])
+            extra.append((max(at or 0.0, 0.0), row["text"]))  # with a stem, a time can lie before the song
+            used -= set(range(place, place + len(line)))
+    if extra:
+        warnings.append("Sung once more than the sheet has it, so without a caption: "
+                        + "; ".join(f'"{text}" near {lrc_stamp(at)}' for at, text in sorted(extra)) + ".")
     return pairs, rows

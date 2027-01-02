@@ -406,7 +406,10 @@ def align_ordered(lyric_lines: list[str], segments: list[dict], window: int = 8,
     return pairs, rows
 
 
+_TIME_TAG = re.compile(r"[\[<](\d+:\d+(?:[.:]\d+)?)[\]>]")
+
+
 def to_lrc(pairs: list[tuple[float, str]]) -> str:
-    # One LRC record per line: embedded newlines would corrupt the file.
-    return "".join(f"[{lrc_stamp(t)}]{line.replace(chr(13), ' ').replace(chr(10), ' ')}\n"
+    # One LRC record per line: embedded newlines would corrupt the file, and a time in the words would count as a second one.
+    return "".join(f"[{lrc_stamp(t)}]{_TIME_TAG.sub(r'(\1)', line.replace(chr(13), ' ').replace(chr(10), ' '))}\n"
                    for t, line in pairs)

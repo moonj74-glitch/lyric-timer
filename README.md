@@ -44,7 +44,10 @@ sidecar must not exist.
 - A chorus is timed each time it is sung. Title, credits, "(Solo)" and other lines nobody sings get no time.
 - **No guessing.** When a line fits in two places about equally well, such as a hook sung four times and heard
   three times, or a chorus the singer repeats although the sheet has it once, it gets no time
-  (`more_than_one_place`). A line with fewer than half its words heard gets none
+  (`more_than_one_place`). When the lines around it settle which one is meant, it gets that time, and a note says where
+  the extra singing was heard, because that one has no caption. In made-up songs every extra chorus line was told
+  or marked when all words were heard right. With one word in ten wrong, 1 line in 11 was missed, and with one in five wrong,
+  about 1 in 5. So listen to the end of a song that repeats more than its sheet. A line with fewer than half its words heard gets none
   either (`few_of_its_words_heard`, or `not_heard`).
 - A line gets the time of its first word. If that word was heard as something else, the unclear word just before
   counts; if it was not heard at all, the line is flagged (`first_word_not_heard`) because its time may be late.
@@ -60,6 +63,8 @@ sidecar must not exist.
   sheet, or check those lines by ear. In songs sung as written it was none to 1 in 600.
 - A first word that lasts longer than 1.5 seconds is flagged (`first_word_very_long`): a pause before the line is often
   counted as part of it, and then the time is too early.
+- A line that the speech program "heard" after the end of the song gets no time (`invalid_timing`). A time written in the
+  words themselves, such as `[01:00.00]`, goes into the caption file with round brackets, or players would take it for a second time.
 - `heard_share` in the sidecar says how much of each line was heard.
 - `--window` is still accepted so that older commands run, but does nothing. The older line-by-line matcher stays
   in the package as `align_ordered()` for code that uses it.
